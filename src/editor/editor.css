@@ -270,3 +270,7 @@
 .connection-port-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: .27rem; }
 .connection-port-group h3 { font-size: .78rem; margin: .35rem 0 .12rem; color: var(--brand-strong); }
 .connection-port-group button { font-weight: 600; }
+
+.wall-mount-height { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .36rem; font-size: .84rem; }
+.wall-mount-height input { width: 5.3rem; }
+.scene-context .wall-anchor-status { color: var(--muted); }

@@ -19,9 +19,11 @@ import type { SceneLive } from '../views/scene/Scene';
 import { Schematic } from '../views/schematic/Schematic';
 import { editorId } from './useProject';
 import type { ProjectController } from './useProject';
+import { geometryForType } from '../project/equipment-geometry';
+import { componentWallPose } from '../project/wall-mount';
 import { hasFixedPipe } from '../project/reducer';
 import { scenePartDrag, snapToGrid } from './placement';
-import type { Placement } from './placement';
+import type { Placement, PlacementPoint } from './placement';
 import type { ProjectArtifacts } from '../storage/project-transfer';
 import './editor.css';
 
@@ -31,6 +33,7 @@ const commonParts = [
   { id: 'training-heat-source', name: 'Котёл' },
   { id: 'training-manifold-two-way', name: 'Коллектор' },
   { id: 'training-circulator', name: 'Насос' },
+  { id: 'training-radiator', name: 'Радиатор' },
   { id: 'training-coupling', name: 'Муфта' },
   { id: 'training-radiator-angle-valve', name: 'Угловой клапан' },
 ];
@@ -121,6 +124,9 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     catalogTrigger.current?.focus();
   }
   const moving = placement?.movingId !== undefined;
+  const stagedPart = placement?.movingId ? equipmentById.get(placement.movingId) : undefined;
+  const wallDefault = placement ? geometryForType(placement.typeId, stagedPart?.parameters).wallHeightM : undefined;
+  const selectedWallType = component && geometryForType(component.typeId, component.parameters).wallHeightM !== undefined;
   const connectionHighlight = connectionsOpen && pending ? connectionTarget : null;
   const fixedPipe = Boolean(component && hasFixedPipe(project, component.id));
 
@@ -142,7 +148,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   function moveRequest(id: string) {
     const item = components.find((candidate) => candidate.id === id);
     return item && !hasFixedPipe(project, id) ?
-      { typeId: item.typeId, movingId: id, quarterTurns: item.quarterTurns ?? 0 } : null;
+      { typeId: item.typeId, movingId: id, quarterTurns: item.quarterTurns ?? 0, wallHeightM: item.wallMount?.heightM } : null;
   }
 
   function deleteSelected() {
@@ -166,13 +172,37 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     ctl.changeHistory(direction);
   }
 
-  function place(point: Point2, part = placement) {
+  function place(point: PlacementPoint, part = placement) {
     if (!part) return;
     const original = part.movingId && project.components.find(({ id }) => id === part.movingId);
     if (part.movingId && !original) return;
-    const position = { x: snapToGrid(point.x), y: original ? original.position.y : 3 * level, z: snapToGrid(point.z) };
-    if (original && original.position.x === position.x && original.position.z === position.z &&
-        (original.quarterTurns ?? 0) === part.quarterTurns) {
+    if (geometryForType(part.typeId, original ? original.parameters : undefined).wallHeightM !== undefined && !point.wallMount) {
+      setPlacementMessage('Выберите стену для этой детали.');
+      return;
+    }
+    const mount = point.wallMount;
+    const profile = trainingRegistry.get(part.typeId);
+    if (!profile) return;
+    const id = part.movingId ?? editorId(part.snapshot ? 'catalog' : 'mount');
+    const instance = { id, level, typeId: profile.id,
+      position: { x: snapToGrid(point.x), y: original ? original.position.y : 3 * level, z: snapToGrid(point.z) },
+      quarterTurns: part.quarterTurns, roomId: mount?.roomId ?? (original ? original.roomId : null),
+      parameters: original ? original.parameters : { ...profile.defaultParameters },
+      catalogSnapshotId: original ? original.catalogSnapshotId : part.snapshot?.id ?? null,
+      ...(mount && { wallMount: mount }),
+    };
+    if (mount) {
+      const pose = componentWallPose(project, instance);
+      if (!pose) { setPlacementMessage('Детали не хватает места на этой стене.'); return; }
+      instance.position = pose.position;
+      instance.quarterTurns = 0;
+    }
+    const { position, quarterTurns } = instance;
+    const priorMount = original ? original.wallMount : undefined;
+    const sameMount = mount ? priorMount?.roomId === mount.roomId && priorMount.edge === mount.edge &&
+      priorMount.along === mount.along && priorMount.heightM === mount.heightM : !priorMount;
+    if (original && sameMount && original.position.x === position.x && original.position.z === position.z &&
+        (original.quarterTurns ?? 0) === quarterTurns) {
       setPlacement(null);
       return;
     }
@@ -181,18 +211,13 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
       setPlacementMessage('Место занято. Выберите другую точку.');
       return;
     }
-    const profile = trainingRegistry.get(part.typeId);
-    if (!profile) return;
-    const id = part.movingId ?? editorId(part.snapshot ? 'catalog' : 'mount');
     const installed = original ? ctl.apply({ kind: 'move_component', commandId: editorId('move'), componentId: id,
-      position, quarterTurns: part.quarterTurns }) : ctl.apply({ kind: 'add_component', commandId: editorId('install'),
-      component: { id, level, typeId: profile.id, position, quarterTurns: part.quarterTurns, roomId: null,
-        parameters: { ...profile.defaultParameters }, catalogSnapshotId: part.snapshot?.id ?? null },
-      catalogSnapshot: part.snapshot });
+      position, quarterTurns, wallMount: mount }) : ctl.apply({ kind: 'add_component', commandId: editorId('install'),
+      component: instance, catalogSnapshot: part.snapshot });
     if (installed) {
       setSelected(id);
       setPlacement(null);
-      setPlacementMessage(original ? 'Деталь перемещена.' : 'Деталь установлена.');
+      setPlacementMessage(mount ? 'Деталь закреплена на стене.' : original ? 'Деталь перемещена.' : 'Деталь установлена.');
     }
   }
 
@@ -265,7 +290,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
       }
       return;
     }
-    if (placement && event.code === 'KeyR') {
+    if (placement && wallDefault === undefined && event.code === 'KeyR') {
       event.preventDefault();
       rotatePart();
     } else if (!connectionsOpen && !placement && !drawing && component && event.key === 'Delete') {
@@ -318,12 +343,21 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   }
   const placementTools = placement && <section className="placement-strip" aria-label="Размещение детали">
     <div><strong>{(moving ? 'Перемещаем: ' : 'В руке: ') + (equipmentRegistry.get(placement.typeId)?.titleRu ?? placement.typeId)}</strong>
-      <p>Щёлкните по месту установки. Шаг сетки — 25 см.</p></div>
+      <p>{wallDefault === undefined ? 'Щёлкните по месту установки. Шаг сетки — 25 см.' :
+        rooms.length ? 'Наведите на стену и щёлкните, когда появится подсветка крепления.' : 'Добавьте комнату, чтобы выбрать стену для крепления.'}</p></div>
     <div className="placement-actions">
-      <button onClick={rotatePart}>Повернуть на 90° (R)</button>
+      {wallDefault === undefined ? <button onClick={rotatePart}>Повернуть на 90° (R)</button> :
+        <label className="wall-mount-height">Высота низа, см
+          <input type="number" min={0} max={10000} step={5} inputMode="decimal"
+            key={placement.typeId + ':' + (placement.movingId ?? '')} defaultValue={Math.round((placement.wallHeightM ?? wallDefault) * 100)}
+            onChange={(event) => {
+              const value = event.target.valueAsNumber;
+              if (Number.isFinite(value)) setPlacement((current) => current && { ...current, wallHeightM: Math.max(0, value) / 100 });
+            }} />
+        </label>}
       <button onClick={() => { setPlacement(null); setPlacementMessage(''); }}>Отмена (Esc)</button>
     </div>
-    {viewMode === '2d' && <button onClick={() => place(nextPosition)}>Поставить в свободную точку</button>}
+    {viewMode === '2d' && wallDefault === undefined && <button onClick={() => place(nextPosition)}>Поставить в свободную точку</button>}
   </section>;
   const historyTools = <div className="toolbar-group edit-history" role="group" aria-label="История правок">
     <button title="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z" disabled={!ctl.history?.past.length}
@@ -435,7 +469,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
                 <button type="button" disabled={fixedPipe} onClick={() => {
                   const part = moveRequest(component.id);
                   if (part) pickPart(part);
-                }}>Переместить деталь</button>
+                }}>{selectedWallType && !component.wallMount ? 'Закрепить на стене' : 'Переместить деталь'}</button>
                 <button type="button" onClick={deleteSelected} aria-keyshortcuts="Delete">Удалить деталь <kbd aria-hidden="true">Del</kbd></button>
               </>}
               <button type="button" ref={connectionsTrigger} aria-haspopup="dialog" aria-expanded={connectionsOpen}
@@ -444,8 +478,13 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
                   else { cancelConnection(); setConnectionsOpen(true); }
                 }}>Подключения</button>
               {!connectionsOpen && fixedPipe && <small>Перемещение заблокировано трубой с фиксированным маршрутом.</small>}
+              {!connectionsOpen && component.wallMount && <small className="wall-anchor-status">
+                На стене · {project.rooms.find(({ id }) => id === component.wallMount?.roomId)?.name}
+                {' · '}{Math.round(component.wallMount.heightM * 100)} см от пола
+              </small>}
             </> : null}
-            onRejected={(reason) => setPlacementMessage(reason === 'occupied' ? 'Место занято. Выберите другую клетку.' : 'Перетащите деталь на площадку.')} /></Suspense> :
+            onRejected={(reason) => setPlacementMessage(reason === 'occupied' ? 'Место занято. Выберите другую точку.' : reason === 'wall-required' ?
+              'Выберите видимую стену, на которой помещается деталь.' : 'Перетащите деталь на площадку.')} /></Suspense> :
             <Schematic project={project} level={level} selected={selected} onSelect={setSelected} onPlace={placement ? place : undefined} water={water} control={control}
               drawing={drawing ?? undefined} onTracePoint={drawing ? tracePoint : undefined}
               overlay={overlay.revision === project.revision ? overlay : undefined} />}

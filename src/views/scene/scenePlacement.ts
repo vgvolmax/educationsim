@@ -1,11 +1,14 @@
 import * as T from 'three';
 import { snapToGrid } from '../../editor/placement';
-import type { Placement } from '../../editor/placement';
-import type { Point2 } from '../../project/types';
+import type { Placement, PlacementPoint } from '../../editor/placement';
+import type { ComponentInstance, Point2, Room } from '../../project/types';
 import { equipmentModel } from './buildScene';
 import { createEquipment } from './createEquipment';
+import { geometryForType, wallStandOffM } from '../../project/equipment-geometry';
+import { wallAttachment, wallEdges, wallPose } from '../../project/wall-mount';
 
-export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCanvasElement, floorY: number, equipment: ReadonlyMap<string, T.Group>) {
+export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCanvasElement, floorY: number,
+  rooms: readonly Room[], equipment: ReadonlyMap<string, T.Group>, components: readonly ComponentInstance[]) {
   const floor = new T.Plane(new T.Vector3(0, 1, 0), -floorY);
   const ray = new T.Raycaster(), ground = new T.Vector3(), hitPoint = new T.Vector3(), bounds = new T.Box3();
   const installed = [...equipment].map(([id, object]) => {
@@ -13,6 +16,11 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
     return { id, box, hitBox: box.clone().expandByScalar(.055) };
   });
   const objects = [...equipment.values()];
+  const models = new Map(components.map((c) => [c.id, c.parameters]));
+  const walls = rooms.flatMap(wallEdges).map((wall) => ({
+    wall, plane: new T.Plane().setFromNormalAndCoplanarPoint(
+      new T.Vector3(wall.inward.x, 0, wall.inward.z), new T.Vector3(wall.a.x, floorY, wall.a.z)),
+  }));
   const materials: T.MeshStandardMaterial[] = [];
   let ghost: T.Group | null = null;
   let modelKey: string | undefined;
@@ -66,15 +74,37 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
     delete canvas.dataset.placement;
     delete canvas.dataset.placementX;
     delete canvas.dataset.placementZ;
+    delete canvas.dataset.placementWall;
   }
 
-  function preview(placement: Placement | null, pointer: Point2 | null, grip?: Point2) {
+  function wallTarget(pointer: Point2, size: ReturnType<typeof geometryForType>, heightM: number) {
+    if (!pointerRay(pointer.x, pointer.z)) return null;
+    let candidate: { wall: ReturnType<typeof wallEdges>[number]; along: number; distance: number } | null = null;
+    for (const { wall, plane } of walls) {
+      if (ray.ray.direction.dot(plane.normal) >= -1e-7 || !ray.ray.intersectPlane(plane, hitPoint)) continue;
+      if (hitPoint.y < floorY || hitPoint.y > floorY + wall.room.heightM) continue;
+      const along = ((hitPoint.x - wall.a.x) * wall.tangent.x + (hitPoint.z - wall.a.z) * wall.tangent.z) / wall.length;
+      if (along < 0 || along > 1) continue;
+      const distance = hitPoint.distanceToSquared(ray.ray.origin);
+      if (!candidate || distance < candidate.distance) candidate = { wall, along, distance };
+    }
+    if (!candidate) return null;
+    const mount = wallAttachment(candidate.wall, candidate.along, heightM, size);
+    const pose = mount && wallPose(candidate.wall, mount, size);
+    return mount && pose ? { mount, pose, normal: candidate.wall.inward } : null;
+  }
+
+  function preview(placement: Placement | null, pointer: Point2 | null, grip?: Point2): PlacementPoint | null {
     if (!placement) { if (ghost) clear(); return null; }
+    const parameters = placement.movingId ? models.get(placement.movingId) : undefined;
+    const size = geometryForType(placement.typeId, parameters);
+    const wallMounted = size.wallHeightM !== undefined;
     const key = placement.typeId + ':' + (placement.movingId ?? '');
     if (!ghost || modelKey !== key) {
       clear();
       modelKey = key;
-      ghost = createEquipment(equipmentModel(placement.typeId, 'placement-preview', { x: 0, y: floorY, z: 0 }));
+      ghost = createEquipment(equipmentModel(placement.typeId, 'placement-preview', { x: 0, y: floorY, z: 0 },
+        0, parameters, wallMounted ? 0 : undefined));
       ghost.traverse((mesh) => {
         if (!(mesh instanceof T.Mesh) || !(mesh.material instanceof T.MeshStandardMaterial)) return;
         mesh.material.transparent = true;
@@ -84,36 +114,52 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
       });
       scene.add(ghost);
     }
-    layoutGrid.visible = true;
-    const intersection = pointer && floorPoint(pointer.x, pointer.z, placement.movingId);
-    if (!intersection || Math.abs(intersection.x) > 10000 || Math.abs(intersection.z) > 10000) {
+    layoutGrid.visible = !wallMounted;
+    const attachment = wallMounted && pointer ? wallTarget(pointer, size, placement.wallHeightM ?? size.wallHeightM!) : null;
+    const groundPoint = !wallMounted && pointer ? floorPoint(pointer.x, pointer.z, placement.movingId) : null;
+    const elevation = placement.movingId ? equipment.get(placement.movingId)?.position.y ?? floorY : floorY;
+    const position = attachment?.pose.position ?? (groundPoint && {
+      x: snapToGrid(groundPoint.x + (grip?.x ?? 0)), y: elevation, z: snapToGrid(groundPoint.z + (grip?.z ?? 0)),
+    });
+    if (!position || Math.abs(position.x) > 10000 || Math.abs(position.z) > 10000) {
       hideOriginal();
       ghost.visible = false;
       mesh.visible = false;
-      canvas.dataset.placement = 'waiting';
+      canvas.dataset.placement = wallMounted ? 'wall-required' : 'waiting';
       delete canvas.dataset.placementX;
       delete canvas.dataset.placementZ;
+      delete canvas.dataset.placementWall;
       return null;
     }
-    const point = { x: snapToGrid(intersection.x + (grip?.x ?? 0)), z: snapToGrid(intersection.z + (grip?.z ?? 0)) };
-    const elevation = placement.movingId ? equipment.get(placement.movingId)?.position.y ?? floorY : floorY;
     hideOriginal(placement.movingId);
     ghost.visible = true;
-    ghost.rotation.y = placement.quarterTurns * Math.PI / 2;
-    ghost.position.set(point.x, elevation, point.z);
+    ghost.rotation.y = attachment?.pose.yaw ?? placement.quarterTurns * Math.PI / 2;
+    ghost.position.set(position.x, position.y, position.z);
     bounds.setFromObject(ghost);
+    const gap = .012;
     const possible = !installed.some(({ id, box }) => id !== placement.movingId &&
-      bounds.min.x < box.max.x + .04 && bounds.max.x > box.min.x - .04 &&
-      bounds.min.z < box.max.z + .04 && bounds.max.z > box.min.z - .04 &&
-      bounds.min.y < box.max.y + .04 && bounds.max.y > box.min.y - .04);
+      bounds.min.x < box.max.x + gap && bounds.max.x > box.min.x - gap &&
+      bounds.min.z < box.max.z + gap && bounds.max.z > box.min.z - gap &&
+      bounds.min.y < box.max.y + gap && bounds.max.y > box.min.y - gap);
     mesh.visible = true;
-    mesh.position.set(point.x, floorY + .013, point.z);
+    if (attachment) {
+      const offset = size.depthM / 2 + wallStandOffM - .004;
+      mesh.rotation.set(0, attachment.pose.yaw, 0);
+      mesh.scale.set((size.widthM + .035) / .235, (size.heightM + .035) / .235, 1);
+      mesh.position.set(position.x - attachment.normal.x * offset, position.y + size.heightM / 2, position.z - attachment.normal.z * offset);
+      canvas.dataset.placementWall = attachment.mount.roomId + ':' + attachment.mount.edge;
+    } else {
+      mesh.rotation.set(-Math.PI / 2, 0, 0);
+      mesh.scale.set(1, 1, 1);
+      mesh.position.set(position.x, floorY + .013, position.z);
+      delete canvas.dataset.placementWall;
+    }
     mesh.material.color.setHex(possible ? 0x0a765f : 0xbe381f);
     for (const material of materials) material.emissive.setHex(possible ? 0x005243 : 0x9e1306);
     canvas.dataset.placement = possible ? 'ready' : 'occupied';
-    canvas.dataset.placementX = String(point.x);
-    canvas.dataset.placementZ = String(point.z);
-    return possible ? point : null;
+    canvas.dataset.placementX = String(position.x);
+    canvas.dataset.placementZ = String(position.z);
+    return possible ? { x: position.x, z: position.z, wallMount: attachment?.mount } : null;
   }
 
   function pick(x: number, y: number) {

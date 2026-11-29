@@ -31,6 +31,7 @@ const room = z.strictObject({
 const component = z.strictObject({
   id, typeId: id, position: point3, quarterTurns: z.int().min(0).max(3).optional(), level, roomId: id.nullable(),
   catalogSnapshotId: id.nullable(), parameters,
+  wallMount: z.strictObject({ roomId: id, edge: z.int().min(0).max(255), along: finite.min(0).max(1), heightM: finite.min(0).max(100000) }).optional(),
 });
 
 const points = z.array(point3).max(projectLimits.routePoints);

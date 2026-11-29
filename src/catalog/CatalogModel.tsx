@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createEquipment } from '../views/scene/createEquipment';
+import { geometryForModel } from '../project/equipment-geometry';
 import { equipmentModel } from '../views/scene/buildScene';
 import type { CatalogVisual } from './model-preview';
 
@@ -25,7 +26,7 @@ export function CatalogModel({ typeId, name, variant, outlets }: CatalogVisual) 
     light.position.set(1, 2, 3);
     scene.add(light);
     const camera = new T.PerspectiveCamera(37, 1, .002, 50);
-    const distance = Math.max(.2, size.radius) * 3.35;
+    const distance = Math.max(.025, size.radius) * 3.35;
     camera.position.set(distance * .51, distance * .5, distance * .77);
     const controls = new OrbitControls(camera, canvas);
     controls.enablePan = false;
@@ -58,10 +59,13 @@ export function CatalogModel({ typeId, name, variant, outlets }: CatalogVisual) 
       renderer.forceContextLoss();
     };
   }, [typeId, variant, outlets]);
+  const base = equipmentModel(typeId, 'preview', { x: 0, y: 0, z: 0 });
+  const envelope = geometryForModel(variant ?? base.variant, outlets ?? base.outlets);
+  const sizeMm = [envelope.widthM, envelope.heightM, envelope.depthM].map((m) => Math.round(m * 1000)).join(' × ');
   return <figure className="catalog-model">
     {unavailable ? <p>3D-предпросмотр недоступен в этом окне.</p> :
       <canvas ref={node} role="img" aria-label={'Учебная 3D-модель: ' + name} />}
-    <figcaption><span>Типовая 3D-модель · {name}</span>
+    <figcaption><span>Типовая модель · {name} · {sizeMm} мм (Ш × В × Г)</span>
       {!unavailable && <span>Перетащите для поворота · колесо для масштаба</span>}</figcaption>
   </figure>;
 }

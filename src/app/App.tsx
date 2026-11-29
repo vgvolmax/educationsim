@@ -3,7 +3,7 @@ import { HomeHero } from './HomeHero';
 import { Editor } from '../editor/Editor';
 import { editorId, useProject } from '../editor/useProject';
 import { createEmptyProject } from '../project/editor-geometry';
-import { createTemplateProject, templateIds } from '../project/templates';
+import { createWorkshopProject, templateIds } from '../project/templates';
 import type { TemplateId } from '../project/templates';
 import { WorkspaceSaveStatus, WorkspaceTools } from '../storage/WorkspaceTools';
 import { useAutosave } from '../storage/useAutosave';
@@ -104,7 +104,7 @@ export function App() {
     if (!await save.flush()) return;
     if (!template) pick({ project: createEmptyProject(editorId('project')), ...emptyArtifacts() }, null);
     else {
-      const result = createTemplateProject(template, editorId('project'));
+      const result = createWorkshopProject(template, editorId('project'));
       if (!result.ok) { ctl.setError(result.diagnostics[0].message); return; }
       pick({ project: result.value, preset: template, ...emptyArtifacts() }, null);
     }
@@ -163,7 +163,7 @@ export function App() {
         <div className="home-section-heading"><div><p className="eyebrow">Конструктор</p><h2>Стартовые схемы</h2></div>
           <p>Откройте учебную схему как отдельный проект.</p></div>
         <div className="template-list">{templateIds.map((id, index) => {
-          const result = createTemplateProject(id, 'preview');
+          const result = createWorkshopProject(id, 'preview');
           return result.ok && <button key={id} onClick={() => { void launch(id); }}><span className="card-index" aria-hidden="true">
             {String(index + 1).padStart(2, '0')}</span>{result.value.title}</button>;
         })}</div>

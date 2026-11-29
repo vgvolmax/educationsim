@@ -1,19 +1,26 @@
+import { geometryForType, portOutletCount } from '../../project/equipment-geometry';
+import { componentWallPose } from '../../project/wall-mount';
 import { equipmentRegistry } from '../../project/registry';
 import { sketchPairKey, untracedPath } from '../schematic/untraced-path';
-import type { Point3, ProjectDocument } from '../../project/types';
+import type { ComponentInstance, Point3, ProjectDocument } from '../../project/types';
 
-export function equipmentModel(typeId: string, id: string, position: Point3, quarterTurns = 0) {
+export function equipmentModel(typeId: string, id: string, position: Point3, quarterTurns = 0, parameters?: ComponentInstance['parameters'], yaw?: number) {
   const profile = equipmentRegistry.get(typeId);
   return { id, position, quarterTurns, family: profile?.family ?? 'unknown', variant: profile?.variant ?? 'unknown',
-    outlets: profile?.component.ports.filter(({ id }) => /^(supply|loop)-\d+$/.test(id)).length };
+    outlets: portOutletCount(typeId), parameters, yaw };
 }
 
 export function sceneInput(doc: ProjectDocument, level: number) {
   const rooms = doc.rooms.filter((room) => room.level === level);
-  const placements = new Map(doc.components.map((component) => [component.id, component]));
+  const placements = new Map(doc.components.map((component) => {
+    const pose = componentWallPose(doc, component);
+    const staged = !pose && geometryForType(component.typeId, component.parameters).wallHeightM !== undefined;
+    const position = pose?.position ?? (staged ? { ...component.position, y: component.level * 3 } : component.position);
+    return [component.id, { ...component, position, yaw: pose?.yaw }];
+  }));
   const routes = new Map(doc.loopRoutes.map((r) => [r.linkId, r]));
-  const equipment = doc.components.filter((component) => component.level === level)
-    .map(({ typeId, id, position, quarterTurns }) => equipmentModel(typeId, id, position, quarterTurns));
+  const equipment = [...placements.values()].filter((component) => component.level === level)
+    .map(({ typeId, id, position, quarterTurns, parameters, yaw }) => equipmentModel(typeId, id, position, quarterTurns, parameters, yaw));
   const pipes = doc.hydronicLinks.flatMap((link) => {
     const from = placements.get(link.from.componentId), to = placements.get(link.to.componentId);
     if (!from || !to) return [];

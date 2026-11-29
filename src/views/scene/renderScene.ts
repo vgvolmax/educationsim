@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { scenePlacement } from './scenePlacement';
+import { geometryForType, wallThicknessM } from '../../project/equipment-geometry';
 import { scenePartDrag } from '../../editor/placement';
-import type { Placement } from '../../editor/placement';
+import type { Placement, PlacementPoint } from '../../editor/placement';
 import { createEquipment } from './createEquipment';
 import { bindCameraKeys, cameraTravel } from './camera-motion';
 import { createSceneQuality } from './quality';
@@ -18,9 +19,9 @@ type PipeMesh = { id: string; path: T.CurvePath<T.Vector3>; length: number; diam
 const brass = new T.Color(0x9b754f), cold = new T.Color(0x458da8), hot = new T.Color(0xc8703f);
 export type SceneActions = {
   onPick(id: string | null): void;
-  onPlace(point: Point2, part?: Placement): void;
+  onPlace(point: PlacementPoint, part?: Placement): void;
   onDrag(id: string): Placement | null;
-  onRejected(reason: 'occupied' | 'outside'): void;
+  onRejected(reason: 'occupied' | 'outside' | 'wall-required'): void;
 };
 
 export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, project: ProjectDocument, get: () => Options, actions: SceneActions) {
@@ -33,14 +34,14 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   scene.add(new T.HemisphereLight(0xfffbeb, 0x9b9f93, 2.1));
   const key = new T.DirectionalLight(0xffeed6, 2.2); key.position.set(5, 9, -4); scene.add(key);
   const rig = new T.Group(); scene.add(rig);
-  const camera = new T.PerspectiveCamera(43, 1, .04, 900);
+  const camera = new T.PerspectiveCamera(43, 1, .008, 900);
   const controls = new OrbitControls(camera, canvas);
   controls.mouseButtons.MIDDLE = T.MOUSE.ROTATE;
   const keys = bindCameraKeys(canvas);
   // Keyboard-pan diagnostics measure applied motion, independent of adaptive WebGL raster resolution.
   let keyboardPans = 0;
   canvas.dataset.keyboardPans = '0';
-  controls.enableDamping = true; controls.dampingFactor = .12; controls.minDistance = .4; controls.maxDistance = 400;
+  controls.enableDamping = true; controls.dampingFactor = .12; controls.minDistance = .095; controls.maxDistance = 400;
   controls.maxPolarAngle = Math.PI * .48;
   const grid = new T.GridHelper(20, 40, 0xa4babb, 0xc6d4d5); grid.position.y = data.floorY - .125; scene.add(grid);
   const walls: T.Mesh<T.BoxGeometry, T.MeshStandardMaterial>[] = [];
@@ -54,12 +55,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     const shape = new T.Shape(outline.map(({ x, z }) => new T.Vector2(x, -z)));
     const floor = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: .12, bevelEnabled: false }),
       new T.MeshStandardMaterial({ color: floorBase, roughness: .95 }));
-    floor.rotation.x = -Math.PI / 2; floor.position.y = data.floorY - .13;
+    floor.rotation.x = -Math.PI / 2; floor.position.y = data.floorY - .12;
     rig.add(floor); floorMaterials.set(room.id, floor.material);
     for (let i = 0; i < outline.length; i++) {
       const first = outline[i]!, second = outline[(i + 1) % outline.length]!;
       const size = Math.hypot(second.x - first.x, second.z - first.z);
-      const thickness = .065;
+      const thickness = wallThicknessM;
       const wall = new T.Mesh(new T.BoxGeometry(size, room.heightM, thickness),
         new T.MeshStandardMaterial({ color: 0xe2ddd0, roughness: .98, transparent: true, opacity: .24, depthWrite: false }));
       wall.rotation.y = -Math.atan2(second.z - first.z, second.x - first.x);
@@ -76,13 +77,14 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   for (const item of data.equipment) {
     const object = createEquipment(item); equipment.set(item.id, object); rig.add(object);
   }
-  const placementLayer = scenePlacement(scene, camera, canvas, data.floorY, equipment);
+  const placementLayer = scenePlacement(scene, camera, canvas, data.floorY, data.rooms, equipment, project.components);
   let groundPointer: Point2 | null = null;
   let gesture: { pointerId: number; start: Point2; part?: Placement; grip?: Point2; moved: boolean } | null = null;
   const flowing: PipeMesh[] = [];
   let remaining = particleBudget;
   for (const pipe of data.pipes) {
-    const vectors = pipe.points.map(({ x, y, z }) => new T.Vector3(x, y + .022, z));
+    const thickness = Math.max(.003, Math.min(.15, pipe.diameterM / 2 + .002));
+    const vectors = pipe.points.map(({ x, y, z }) => new T.Vector3(x, y + thickness, z));
     const path = new T.CurvePath<T.Vector3>();
     for (let j = 1; j < vectors.length; j++) {
       const a = vectors[j - 1]!, b = vectors[j]!;
@@ -90,7 +92,6 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     }
     const length = path.getLength();
     if (!Number.isFinite(length) || length <= 0) continue;
-    const thickness = Math.max(.018, Math.min(.1, pipe.diameterM * .9));
     const material = new T.MeshStandardMaterial({ color: brass, roughness: .59, metalness: .22,
       transparent: pipe.approximate, opacity: pipe.approximate ? .54 : 1 });
     rig.add(new T.Mesh(new T.TubeGeometry(path, Math.min(220, Math.max(8, path.curves.length * 4)), thickness, 7, false), material));
@@ -166,7 +167,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
       pipe.offset = particleDistance(pipe.offset, elapsed, state.speedMps, pipe.length);
       for (let i = 0; i < pipe.dots; i += quality.level.particleStride) {
         const at = particleDistance(pipe.offset + pipe.length * i / pipe.dots, 0, 0, pipe.length);
-        tmp.position.copy(pipe.path.getPoint(at / pipe.length)); tmp.updateMatrix();
+        tmp.position.copy(pipe.path.getPoint(at / pipe.length));
+        tmp.position.y += pipe.diameter / 2;
+        tmp.scale.setScalar(Math.max(.14, Math.min(1, pipe.diameter * 18)));
+        tmp.updateMatrix();
         particles.setMatrixAt(drawn++, tmp.matrix);
       }
     }
@@ -203,9 +207,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     const part = actions.onDrag(hit);
     const ground = part && placementLayer.floorPoint(e.clientX, e.clientY, hit);
     const item = equipment.get(hit);
-    if (part && ground && item) {
+    if (part && item && (ground || geometryForType(part.typeId).wallHeightM !== undefined)) {
       gesture.part = part;
-      gesture.grip = { x: item.position.x - ground.x, z: item.position.z - ground.z };
+      if (ground) gesture.grip = { x: item.position.x - ground.x, z: item.position.z - ground.z };
       canvas.dataset.grabbedPart = hit;
     }
     canvas.setPointerCapture(e.pointerId);
@@ -234,7 +238,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   function dropPart(part: Placement, pointer: Point2 | null, grip?: Point2) {
     const point = placementLayer.preview(part, pointer, grip);
     if (point) actions.onPlace(point, part);
-    else actions.onRejected(canvas.dataset.placement === 'occupied' ? 'occupied' : 'outside');
+    else {
+      const state = canvas.dataset.placement;
+      actions.onRejected(state === 'occupied' || state === 'wall-required' ? state : 'outside');
+    }
   }
   function pick(e: PointerEvent) {
     const current = gesture;
@@ -292,8 +299,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     focus(id: string) {
       const selected = equipment.get(id);
       if (!selected) return;
-      const next = selected.position.clone().add(new T.Vector3(0, .2, 0));
-      camera.position.copy(next).add(new T.Vector3(1.45, 1.1, 1.65));
+      const size = new T.Box3().setFromObject(selected).getBoundingSphere(new T.Sphere());
+      const next = size.center;
+      const distance = Math.max(.19, size.radius * 4.4);
+      camera.position.copy(next).add(new T.Vector3(.55, .43, .68).multiplyScalar(distance));
       controls.target.copy(next);
       controls.update();
     },
