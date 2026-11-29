@@ -267,3 +267,6 @@
   .scene-viewport .connection-popup { inset-block-end: auto; inset-block-start: calc(var(--scene-height) * .56);
     max-height: calc(var(--scene-height) * .44 - .65rem); }
 }
+.connection-port-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: .27rem; }
+.connection-port-group h3 { font-size: .78rem; margin: .35rem 0 .12rem; color: var(--brand-strong); }
+.connection-port-group button { font-weight: 600; }

@@ -59,6 +59,24 @@ export function ConnectionGuide({ project, component, pending, message, onPick, 
 
   const target = popup?.targetId ? project.components.find(({ id }) => id === popup.targetId) : undefined;
   const visibleTargets = target ? targets.filter(({ component }) => component.id === target.id) : targets;
+  const targetGroups = new Map<string, typeof targets>();
+  if (popup) {
+    for (const entry of visibleTargets) {
+      const group = targetGroups.get(entry.component.id);
+      if (group) group.push(entry);
+      else targetGroups.set(entry.component.id, [entry]);
+    }
+  }
+  function targetButton({ component: c, port, number }: typeof targets[number]) {
+    const device = '№' + number + ' ' + equipmentLabel(c);
+    const floor = c.level !== source?.level ? ' · этаж ' + (c.level + 1) : '';
+    const name = portLabel(port);
+    return <button key={c.id + ':' + port.id} type="button" aria-label={popup ? device + ' · ' + name + floor : undefined}
+      onClick={() => {
+        requested.current = 'step';
+        onPick({ componentId: c.id, portId: port.id });
+      }}>{popup ? name : device + ' · ' + name}{!popup && floor && <small>{floor}</small>}</button>;
+  }
   const available = component ? trainingRegistry.get(component.typeId)?.ports ?? [] : [];
   const sourceIndex = source ? project.components.filter((c) => c.level === source.level).findIndex(({ id }) => id === source.id) + 1 : 0;
   return <section ref={region} className={popup ? 'connection-guide connection-popup' : 'connection-guide'}
@@ -77,7 +95,7 @@ export function ConnectionGuide({ project, component, pending, message, onPick, 
         : <span>1 · Начало / 2 · Назначение</span>}
     </header>
     <p ref={step} tabIndex={-1} className="connection-step">{source && start ?
-      <>2. Выберите назначение для <strong>№{sourceIndex} {equipmentLabel(source)} · {portLabel(start)}</strong>.</> :
+      <>{popup ? 'Откуда · ' : '2. Выберите назначение для '}<strong>№{sourceIndex} {equipmentLabel(source)} · {portLabel(start)}</strong>.</> :
       component ? <>1. Выберите разъём у элемента <strong>{equipmentLabel(component)}</strong>.</> :
         project.components.length ? '1. Выберите оборудование на схеме или в списке.' :
           'Установите оборудование, затем выберите первый разъём.'}</p>
@@ -99,12 +117,15 @@ export function ConnectionGuide({ project, component, pending, message, onPick, 
       {popup && (target ? <div className="connection-filter">
         <strong>{equipmentLabel(target)}</strong>
         <button type="button" onClick={popup.clearTarget}>Все совместимые</button>
-      </div> : <p className="connection-target-hint">Выберите порт ниже или щёлкните по детали на сцене.</p>)}
+      </div> : <p className="connection-target-hint">Выберите порт или деталь на сцене.</p>)}
       {visibleTargets.length ? <div className="connection-options" aria-label="Совместимые разъёмы">
-        {visibleTargets.map(({ component: c, port, number }) => <button key={c.id + ':' + port.id} type="button" onClick={() => {
-          requested.current = 'step';
-          onPick({ componentId: c.id, portId: port.id });
-        }}>№{number} {equipmentLabel(c)} · {portLabel(port)}{c.level !== source?.level && <small> · этаж {c.level + 1}</small>}</button>)}
+        {popup ? [...targetGroups].map(([id, group]) => {
+          const { component: c, number } = group[0]!;
+          return <div key={id} className="connection-port-group">
+            {!target && <h3>№{number} {equipmentLabel(c)}{c.level !== source?.level ? ' · этаж ' + (c.level + 1) : ''}</h3>}
+            {group.map(targetButton)}
+          </div>;
+        }) : visibleTargets.map(targetButton)}
       </div> : <p>{target ? 'У этой детали нет свободного совместимого порта.' : start?.domain === 'control' ? 'Нет свободного входа с таким сигналом.' :
         'Нет свободного совместимого разъёма. Проверьте диаметр, занятость и этаж либо добавьте подходящий элемент.'}</p>}
       <button type="button" onClick={() => { requested.current = lastGuidedPort.current ?? 'step'; onCancel(); }}>Отменить выбор</button>
