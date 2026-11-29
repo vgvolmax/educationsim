@@ -1,5 +1,6 @@
 import { checkJsonValue, fitsJsonBudget } from './json-input';
 import { projectLimits } from './limits';
+import { componentWallPose } from './wall-mount';
 import { projectSchema } from './schema';
 import type { Diagnostic, ProjectDocument, Result } from './types';
 
@@ -80,8 +81,31 @@ export function parseProject(input: unknown): Result<ProjectDocument> {
     const [first, ...rest] = errors;
     return { ok: false, diagnostics: [first ?? issue('invalid_field', '', 'Некорректный формат проекта.'), ...rest] };
   }
-  const [first, ...rest] = validateGraph(parsed.data);
-  return first ? { ok: false, diagnostics: [first, ...rest] } : { ok: true, value: parsed.data, diagnostics: [] };
+  const draft = parsed.data;
+  const diagnostics = validateGraph(draft);
+  type WallSpan = NonNullable<ReturnType<typeof componentWallPose>>['span'];
+  const mounted = new Map<string, WallSpan[]>();
+  const anchored = draft.components.map((component, i) => {
+    const anchor = component.wallMount;
+    if (!anchor) return component;
+    const pose = componentWallPose(draft, component);
+    const path = `components.${i}.wallMount`;
+    if (!pose) {
+      diagnostics.push(issue('invalid_wall_mount', path, 'Для закреплённой детали не хватает места на стене.'));
+      return component;
+    }
+    const key = anchor.roomId + ':' + anchor.edge, neighbors = mounted.get(key) ?? [];
+    const { start, end, top, bottom } = pose.span;
+    if (neighbors.some((other) => start < other.end - 1e-7 && end > other.start + 1e-7 &&
+      bottom < other.top - 1e-7 && top > other.bottom + 1e-7)) {
+      diagnostics.push(issue('wall_mount_overlap', path, 'Закреплённые детали на стене пересекаются.'));
+    }
+    neighbors.push(pose.span);
+    mounted.set(key, neighbors);
+    return { ...component, position: pose.position, roomId: anchor.roomId };
+  });
+  const [first, ...rest] = diagnostics;
+  return first ? { ok: false, diagnostics: [first, ...rest] } : { ok: true, value: { ...draft, components: anchored }, diagnostics: [] };
 }
 
 export function migrateProject(input: unknown): Result<ProjectDocument> {

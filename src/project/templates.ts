@@ -6,6 +6,8 @@ import buffer from '../../content/templates/heat-pump-buffer.json';
 import exchanger from '../../content/templates/water-glycol-exchanger.json';
 import { compileProject } from '../simulation/compile';
 import { solveHydraulics } from '../simulation/hydraulics';
+import { geometryForType } from './equipment-geometry';
+import { wallAttachment, wallEdges } from './wall-mount';
 import { parseProject } from './document';
 import { trainingRegistry } from './registry';
 import { assembleTemplateScenario } from './template-scenario';
@@ -24,6 +26,32 @@ export function createTemplateProject(id: TemplateId, projectId: string): Result
     code: 'unknown_template', severity: 'error', path: 'templateId', message: 'Неизвестная стартовая схема.',
   }] };
   return parseProject({ ...structuredClone(documents[id]), projectId, revision: 0 });
+}
+
+// The interactive workshop uses a mounted layout. Authored lessons keep their original hydraulic inputs.
+const workshopMounts: Record<TemplateId, Readonly<Record<string, readonly [offsetM: number, heightM: number]>>> = {
+  direct: { source: [.55, 1.05], manifold: [.65, .4] },
+  'floor-and-radiators': { source: [.55, 1.05], manifold: [.65, .4], radiator: [2.4, .15] },
+  'rtl-loop': { source: [.5, 1.05] },
+  'two-floors-separator': { source: [.5, 1.05], storage: [.95, .55], manifold: [1.5, .45], 'upper-manifold': [2, .45] },
+  'heat-pump-buffer': { manifold: [1.5, .45] },
+  'water-glycol-exchanger': { source: [.5, 1.05], manifold: [.55, .4], exchanger: [1.2, .8] },
+};
+
+export function createWorkshopProject(id: TemplateId, projectId: string): Result<ProjectDocument> {
+  const seed = createTemplateProject(id, projectId);
+  if (!seed.ok) return seed;
+  const draft = seed.value;
+  const components = draft.components.map((item) => {
+    if (item.typeId === 'training-heat-pump') return { ...item, position: { x: .62, y: 0, z: .95 } };
+    const preset = workshopMounts[id][item.id];
+    const room = draft.rooms.find((r) => r.level === item.level);
+    const wall = room && wallEdges(room)[0];
+    if (!preset || !wall) return item;
+    const mount = wallAttachment(wall, preset[0] / wall.length, preset[1], geometryForType(item.typeId, item.parameters));
+    return mount ? { ...item, wallMount: mount } : item;
+  });
+  return parseProject({ ...draft, components });
 }
 
 export function openTemplateScenario(id: TemplateId, projectId: string): Result<SimulationScenario> {

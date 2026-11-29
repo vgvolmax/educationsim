@@ -50,3 +50,4 @@
   .scene-area .scene-occupied, .scene-area .scene-toast { position: static; margin-block-start: .35rem; }
 }
 .scene-area .scene-connecting[data-hovered-part] { cursor: pointer; }
+.scene-area .scene-building[data-placement=wall-required], .scene-area canvas[data-grabbed-part][data-placement=wall-required] { cursor: not-allowed; }

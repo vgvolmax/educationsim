@@ -1,3 +1,5 @@
+import { geometryForType } from './equipment-geometry';
+import { componentWallPose } from './wall-mount';
 import { parseProject } from './document';
 import { editRectangularRoom } from './editor-geometry';
 import { editInspector } from './inspector-edits';
@@ -61,6 +63,16 @@ export function previewReplacement(
 
   const component = { ...original, typeId: type.id, catalogSnapshotId: command.catalogSnapshot?.id ?? null,
     parameters: { ...(type.id === original.typeId ? original.parameters : type.defaultParameters) } };
+  if (component.wallMount) {
+    if (geometryForType(type.id).wallHeightM === undefined) {
+      delete component.wallMount;
+      component.position = { ...component.position, y: 3 * component.level };
+    } else {
+      const pose = componentWallPose(project, component);
+      if (!pose) return failure('invalid_wall_mount', 'Новой детали не хватает места на этой стене.');
+      component.position = pose.position;
+    }
+  }
   const before = project.components.map((item) => item.id === component.id ? component : item);
   const draft: ProjectDocument = {
     ...project, components: before,
@@ -118,12 +130,19 @@ function applyEdit(project: ProjectDocument, command: ProjectEdit, registry: Com
     case 'move_component': {
       const component = project.components.find(({ id }) => id === command.componentId);
       if (!component) return failure('missing_component', 'Компонент не найден.');
+      const moved = { ...component, position: command.position, quarterTurns: command.quarterTurns,
+        ...(command.wallMount && { wallMount: command.wallMount, roomId: command.wallMount.roomId }) };
+      if (moved.wallMount) {
+        const pose = componentWallPose(project, moved);
+        if (!pose) return failure('invalid_wall_mount', 'Выберите стену с достаточным местом для этой детали.');
+        moved.position = pose.position;
+      }
       if (hasFixedPipe(project, component.id) &&
-          (component.position.x !== command.position.x || component.position.y !== command.position.y || component.position.z !== command.position.z)) {
+          (component.position.x !== moved.position.x || component.position.y !== moved.position.y || component.position.z !== moved.position.z)) {
         return failure('authored_component_route', 'У детали есть труба с фиксированным маршрутом. Измените её подключение перед перемещением.');
       }
       return success({ ...project, components: project.components.map((item) => item.id === component.id
-        ? { ...item, position: command.position, quarterTurns: command.quarterTurns } : item) });
+        ? moved : item) });
     }
     case 'remove_component': {
       if (!project.components.some(({ id }) => id === command.componentId)) return failure('missing_component', 'Компонент не найден.');

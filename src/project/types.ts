@@ -10,6 +10,7 @@ export type HydronicLink = ProjectDocument['hydronicLinks'][number];
 export type ControlLink = ProjectDocument['controlLinks'][number];
 export type LoopRoute = ProjectDocument['loopRoutes'][number];
 export type CatalogParameterSnapshot = ProjectDocument['appliedCatalogSnapshots'][number];
+export type WallMount = NonNullable<ComponentInstance['wallMount']>;
 export type Point3 = ComponentInstance['position'];
 export type Point2 = Room['outline'][number];
 
@@ -46,7 +47,7 @@ export type ProjectEdit = NamedCommand & (
   | InspectorEdit
   | { kind: 'rename_project'; title: string }
   | { kind: 'add_component'; component: ComponentInstance; catalogSnapshot?: CatalogParameterSnapshot }
-  | { kind: 'move_component'; componentId: string; position: Point3; quarterTurns: number }
+  | { kind: 'move_component'; componentId: string; position: Point3; quarterTurns: number; wallMount?: WallMount }
   | { kind: 'remove_component'; componentId: string }
   | { kind: 'connect_hydronic'; link: HydronicLink }
   | { kind: 'connect_control'; link: ControlLink }

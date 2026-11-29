@@ -106,10 +106,11 @@ test('grabs an unselected part on the first press, cancels drops and replays edi
   await page.goto('/');
   await page.getByRole('button', { name: 'Новый проект', exact: true }).click();
   await page.getByRole('button', { name: 'Добавить комнату' }).click();
+  await page.getByLabel('Учебное оборудование').selectOption('training-circulator');
   await page.getByLabel('X, м', { exact: true }).fill('3');
   await page.getByLabel('Z, м', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Установить', exact: true }).click();
-  const equipment = page.getByRole('button', { name: /^Газовый котёл · mount-/ });
+  const equipment = page.getByRole('button', { name: /^Циркуляционный насос · mount-/ });
   const id = (await equipment.getAttribute('aria-label'))!.split(' · ')[1]!;
   await page.getByRole('button', { name: '3D сцена' }).click();
   await page.getByRole('button', { name: 'Сверху', exact: true }).click();
@@ -223,4 +224,36 @@ test('opens port selection over the 3D scene, filters by a clicked part and clos
   await popup.getByRole('button', { name: 'Закрыть подключения' }).click();
   await page.getByRole('button', { name: '2D схема' }).click();
   await expect(page.locator('[data-link].water')).toHaveCount(1);
+});
+
+test('mounts a radiator on a wall at the chosen height and can undo and redo the mount', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 950 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Новый проект', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить комнату' }).click();
+  await page.getByRole('button', { name: 'Радиатор', exact: true }).click();
+  const scene = page.getByRole('region', { name: 'Объёмная схема' });
+  const canvas = scene.locator('canvas');
+  const height = page.getByLabel('Высота низа, см');
+  await height.fill('40');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const empty = { x: box.width * .94, y: box.height * .8 };
+  await canvas.click({ position: empty });
+  await expect(page.getByText('Редакция 1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Выберите видимую стену, на которой помещается деталь.')).toBeVisible();
+
+  const wall = { x: box.width * .5, y: box.height * .25 };
+  await canvas.hover({ position: wall });
+  await expect(canvas).toHaveAttribute('data-placement', 'ready');
+  await expect(canvas).toHaveAttribute('data-placement-wall', /^room-.+:0$/);
+  await canvas.click({ position: wall });
+  const radiator = page.getByRole('button', { name: /^Радиатор · mount-/ });
+  await expect(radiator).toBeVisible();
+  await expect(scene.getByText('На стене · Комната 1 · 40 см от пола')).toBeVisible();
+  await scene.getByRole('button', { name: 'Отменить', exact: true }).click();
+  await expect(radiator).toHaveCount(0);
+  await scene.getByRole('button', { name: 'Повторить', exact: true }).click();
+  await expect(radiator).toBeVisible();
+  await expect(scene.getByText('На стене · Комната 1 · 40 см от пола')).toBeVisible();
 });

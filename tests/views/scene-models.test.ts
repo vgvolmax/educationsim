@@ -1,14 +1,13 @@
 import { expect, test } from 'vitest';
 import { Box3, Mesh, Vector3 } from 'three';
+import { geometryForType } from '../../src/project/equipment-geometry';
 import { equipmentRegistry } from '../../src/project/registry';
 import { createEquipment } from '../../src/views/scene/createEquipment';
-import { sceneInput } from '../../src/views/scene/buildScene';
+import { equipmentModel, sceneInput } from '../../src/views/scene/buildScene';
 import { createEmptyProject } from '../../src/project/editor-geometry';
 
 function build(id: string) {
-  const entry = equipmentRegistry.get(id)!;
-  return createEquipment({ id, family: entry.family, variant: entry.variant,
-    outlets: Number(entry.component.defaultParameters.outlets ?? 0), position: { x: 2, y: 3, z: 4 } });
+  return createEquipment(equipmentModel(id, id, { x: 2, y: 3, z: 4 }));
 }
 function shape(id: string) {
   return build(id).children.map((mesh) => [mesh.type, mesh.position.toArray(), new Box3().setFromObject(mesh).getSize(new Vector3()).toArray()]);
@@ -18,7 +17,13 @@ test('every catalog training profile produces finite, selectable 3D geometry', (
   expect(new Set(entries.map((x) => x.family)).size).toBe(20);
   for (const { id } of entries) {
     const model = build(id);
-    const size = new Box3().setFromObject(model).getSize(new Vector3());
+    const box = new Box3().setFromObject(model);
+    const size = box.getSize(new Vector3());
+    const { widthM, heightM, depthM } = geometryForType(id);
+    expect(size.x, id).toBeCloseTo(widthM, 5);
+    expect(size.y, id).toBeCloseTo(heightM, 5);
+    expect(size.z, id).toBeCloseTo(depthM, 5);
+    expect(box.min.y, id).toBeCloseTo(3, 6);
     expect(size.toArray().every((v) => Number.isFinite(v) && v > 0), id).toBe(true);
     expect(model.position.toArray()).toEqual([2, 3, 4]);
     model.traverse((mesh) => {
@@ -51,4 +56,13 @@ test('pipe without an authored route has separate feed/return and a nonzero coll
   expect(new Set(loop!.points.map((pt) => JSON.stringify(pt))).size).toBeGreaterThan(2);
   const side = (points: readonly { z: number }[]) => points.find((pt) => pt.z !== 1)?.z ?? 1;
   expect((side(feed!.points) - 1) * (side(ret!.points) - 1)).toBeLessThan(0);
+});
+
+test('representative boiler, pump, radiator and fitting use the same world metre', () => {
+  const width = (id: string) => new Box3().setFromObject(build(id)).getSize(new Vector3()).x;
+  expect(width('training-heat-source')).toBeCloseTo(.4, 5);
+  expect(width('training-circulator')).toBeCloseTo(.18, 5);
+  expect(width('training-coupling')).toBeCloseTo(.043, 5);
+  expect(width('training-radiator')).toBeCloseTo(1, 5);
+  expect(width('training-manifold-12-way') - width('training-manifold-two-way')).toBeCloseTo(.5, 5);
 });

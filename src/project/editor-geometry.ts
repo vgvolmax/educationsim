@@ -47,7 +47,7 @@ export function editRectangularRoom(project: ProjectDocument, command: RoomEdit)
   }
   if (existing) {
     const points = [
-      ...project.components.filter((c) => c.roomId === existing.id).map((c) => c.position),
+      ...project.components.filter((c) => c.roomId === existing.id && !c.wallMount).map((c) => c.position),
       ...project.loopRoutes.filter((r) => r.roomId === existing.id).flatMap((r) => r.points),
       ...existing.openings.flatMap(({ from, to }) => [from, to]),
       ...existing.exclusions.flatMap(({ origin, widthM, depthM }) => [origin, { x: origin.x + widthM, z: origin.z + depthM }]),

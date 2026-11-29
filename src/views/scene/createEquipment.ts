@@ -2,17 +2,20 @@ import * as T from 'three';
 
 import { cube, cyl, electronicsDetail, inlineDetail, mat, paint, pressureDetail } from './equipment-details';
 import { floorDetail } from './floor-details';
+import { geometryForModel, manifoldPitchM, wallStandOffM } from '../../project/equipment-geometry';
+import type { ComponentInstance } from '../../project/types';
 
-type Equipment = { id: string; position: { x: number; y: number; z: number }; family: string; variant: string; outlets?: number; quarterTurns?: number };
+type Equipment = { id: string; position: { x: number; y: number; z: number }; family: string; variant: string; outlets?: number; quarterTurns?: number; yaw?: number; parameters?: ComponentInstance['parameters'] };
 
 export function createEquipment(equipment: Equipment) {
   const { family, variant } = equipment;
   const group = new T.Group();
+  const body = new T.Group();
+  const size = geometryForModel(variant, equipment.outlets, equipment.parameters);
   const add = (mesh: T.Mesh, x = 0, y = 0, z = 0, turn = 0) => {
-    mesh.position.set(x, y, z); mesh.rotation.z = turn; group.add(mesh);
+    mesh.position.set(x, y, z); mesh.rotation.z = turn; body.add(mesh);
   };
   const pipe = (r = .055, width = .32) => add(cyl(r, width, paint.copper), 0, .075, 0, Math.PI / 2);
-  const face = () => add(cube(.21, .145, .025, paint.dark), 0, .25, .13);
   const plates = () => {
     for (let i = 0; i < 8; i++) add(cube(.28, .34, .013, i % 2 ? paint.steel : paint.body), 0, .2, (i - 3.5) * .019);
     for (const x of [-.095, .095]) for (const y of [.09, .31]) {
@@ -35,28 +38,30 @@ export function createEquipment(equipment: Equipment) {
       add(cube(.54, .045, .34, paint.dark), 0, .05);
     } else {
       const electric = variant === 'electric-boiler';
-      add(cube(electric ? .26 : .48, electric ? .53 : .56, .26, paint.light), 0, .34);
-      face();
-      add(cyl(.042, .15, paint.copper), electric ? -.075 : -.15, .07);
-      add(cyl(.042, .15, paint.steel), electric ? .075 : .15, .07);
-      if (!electric) add(cyl(.072, .12, paint.steel), 0, .66);
-      if (electric) add(cube(.12, .03, .028, paint.copper), 0, .42, .14);
+      const height = electric ? .58 : .73, depth = electric ? .185 : .299;
+      add(cube(electric ? .28 : .4, height, depth, paint.light), 0, height / 2 + .012);
+      add(cube(electric ? .13 : .17, .055, .006, paint.dark), 0, height * .29, depth / 2);
+      for (const [index, x] of [-.115, .115].entries()) add(cyl(.012, .024, index ? paint.steel : paint.copper), electric ? x * .55 : x, .012);
+      if (!electric) add(cyl(.04, .064, paint.steel), 0, .774, -.054);
     }
   } else if (family === 'manifolds') {
     const outlets = Math.max(1, Math.min(12, equipment.outlets || 1));
     const sides = variant === 'supply-manifold' ? [1] : variant === 'return-manifold' ? [-1] : [-1, 1];
     for (const side of sides) {
-      add(cyl(.05, .14 + outlets * .105, side === 1 ? paint.copper : paint.steel), 0, .17, side * .098, Math.PI / 2);
+      const centerY = sides.length === 1 ? .039 : side === 1 ? .175 : .035;
+      add(cyl(.017, size.widthM, side === 1 ? paint.copper : paint.steel), 0, centerY, 0, Math.PI / 2);
       for (let i = 0; i < outlets; i++) {
-        const x = (i - (outlets - 1) / 2) * .105;
-        add(cyl(.023, .13, paint.brass), x, .1, side * .098);
+        const x = (i - (outlets - 1) / 2) * manifoldPitchM;
+        add(cyl(.010, .036, paint.brass), x, centerY - .017);
         if (side === 1 && variant === 'pair-flowmeters') {
-          add(cyl(.017, .09, paint.light), x, .246, side * .098);
-          add(cyl(.021, .032, paint.dark), x, .296, side * .098);
-        } else if (side < 0 && sides.length === 2) add(cyl(.026, .053, paint.body), x, .218, side * .098);
+          add(cyl(.009, .055, paint.light), x, centerY + .048);
+          add(cyl(.011, .017, paint.dark), x, centerY + .077);
+        } else if (side < 0) add(cyl(.012, .026, paint.body), x, centerY + .024);
       }
     }
-    if (variant === 'dynamic-manifold') add(cyl(.05, .12, paint.body), -.12, .247, .098);
+    for (const x of [-size.widthM * .37, size.widthM * .37])
+      add(cube(.014, sides.length === 1 ? .05 : .211, .013, paint.dark), x, sides.length === 1 ? .04 : .112, -.023);
+    if (variant === 'dynamic-manifold') add(cyl(.018, .031, paint.body), -size.widthM * .31, .201);
   } else if (family === 'circulation' || family === 'mixing') {
     pipe(.06, .56);
     if (family === 'circulation') {
@@ -162,7 +167,20 @@ export function createEquipment(equipment: Equipment) {
   } else if (family === 'floor-installation' || family === 'floor-build-up') {
     floorDetail(add, variant);
   } else pipe();
-  group.rotation.y = (equipment.quarterTurns ?? 0) * Math.PI / 2;
+  const box = new T.Box3().setFromObject(body);
+  const center = box.getCenter(new T.Vector3()), intrinsic = box.getSize(new T.Vector3());
+  body.scale.set(size.widthM / intrinsic.x, size.heightM / intrinsic.y, size.depthM / intrinsic.z);
+  body.position.set(-center.x * body.scale.x, -box.min.y * body.scale.y, -center.z * body.scale.z);
+  group.add(body);
+  if (equipment.yaw !== undefined) {
+    for (const x of [-size.widthM * .27, size.widthM * .27]) {
+      const y = size.heightM * .44;
+      const bracket = cube(Math.min(.028, size.widthM * .16), Math.min(.18, size.heightM * .64), wallStandOffM + .006, paint.dark);
+      bracket.position.set(x, y, -(size.depthM + wallStandOffM) / 2);
+      group.add(bracket);
+    }
+  }
+  group.rotation.y = equipment.yaw ?? (equipment.quarterTurns ?? 0) * Math.PI / 2;
   group.position.set(equipment.position.x, equipment.position.y, equipment.position.z);
   group.traverse((obj) => { obj.userData.componentId = equipment.id; });
   return group;
