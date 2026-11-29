@@ -92,9 +92,9 @@ export function previewReplacement(
   });
 }
 
-export function hasAuthoredTraces(project: ProjectDocument, componentId: string) {
-  const routed = new Set(project.loopRoutes.map(({ linkId }) => linkId));
-  return project.hydronicLinks.some((link) => touches(link, componentId) && (link.points.length > 0 || routed.has(link.id)));
+export function hasFixedPipe(project: ProjectDocument, componentId: string) {
+  const floorLinks = new Set(project.loopRoutes.map(({ linkId }) => linkId));
+  return project.hydronicLinks.some((link) => touches(link, componentId) && link.points.length > 0 && !floorLinks.has(link.id));
 }
 
 function applyEdit(project: ProjectDocument, command: ProjectEdit, registry: ComponentRegistry): Result<ProjectDocument> {
@@ -118,9 +118,9 @@ function applyEdit(project: ProjectDocument, command: ProjectEdit, registry: Com
     case 'move_component': {
       const component = project.components.find(({ id }) => id === command.componentId);
       if (!component) return failure('missing_component', 'Компонент не найден.');
-      if (hasAuthoredTraces(project, component.id) &&
+      if (hasFixedPipe(project, component.id) &&
           (component.position.x !== command.position.x || component.position.y !== command.position.y || component.position.z !== command.position.z)) {
-        return failure('authored_component_route', 'У детали уже проложена трасса. Сначала измените её в 2D.');
+        return failure('authored_component_route', 'У детали есть труба с фиксированным маршрутом. Измените её подключение перед перемещением.');
       }
       return success({ ...project, components: project.components.map((item) => item.id === component.id
         ? { ...item, position: command.position, quarterTurns: command.quarterTurns } : item) });

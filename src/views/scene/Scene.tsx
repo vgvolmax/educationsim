@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { equipmentRegistry } from '../../project/registry';
 import { sceneInput } from './buildScene';
 import { canOpenCutaway, componentCutaway } from './componentCutaway';
@@ -6,18 +7,21 @@ import { visualTimeScale } from './flow';
 import { sceneHeat } from './heatMap';
 import { CutawayDiagram } from './CutawayDiagram';
 import { createSceneRenderer } from './renderScene';
+import type { SceneActions } from './renderScene';
 import { numberRu } from '../measurements/RunReadings';
 import type { Placement } from '../../editor/placement';
-import type { Point2, ProjectDocument } from '../../project/types';
+import type { ProjectDocument } from '../../project/types';
 import type { SessionView } from '../../simulation/session';
 import type { CompiledSystem } from '../../simulation/types';
 import './scene.css';
 
 export type SceneLive = { frame: SessionView; system: CompiledSystem; valves: Readonly<Record<string, number>>; setValve(id: string, opening: number): void };
-type Props = { project: ProjectDocument; level: number; selected: string | null; live: SceneLive | null;
-  placement: Placement | null; onSelect(id: string): void; onUnavailable(): void; onPlace(point: Point2, part?: Placement): void; onDrag(id: string): Placement | null };
+type Props = Omit<SceneActions, 'onPick'> & { project: ProjectDocument; level: number; selected: string | null; live: SceneLive | null;
+  placement: Placement | null; historyTools: ReactNode; editTools: ReactNode; placementTools: ReactNode; message: string;
+  onSelect(id: string | null): void; onUnavailable(): void };
 
-export function Scene({ project, level, selected, live, placement, onSelect, onUnavailable, onPlace, onDrag }: Props) {
+export function Scene({ project, level, selected, live, placement, historyTools, editTools, placementTools, message,
+  onSelect, onUnavailable, onPlace, onDrag, onRejected }: Props) {
   const node = useRef<HTMLCanvasElement>(null);
   const adapter = useRef<ReturnType<typeof createSceneRenderer> | null>(null);
   type CameraPose = ReturnType<NonNullable<typeof adapter.current>['cameraPose']>;
@@ -27,8 +31,8 @@ export function Scene({ project, level, selected, live, placement, onSelect, onU
   const [section, setSection] = useState(false);
   const [cut, setCut] = useState(false);
   const [still, setStill] = useState(() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
-  const callbacks = useRef({ onSelect, onUnavailable, onPlace, onDrag });
-  callbacks.current = { onSelect, onUnavailable, onPlace, onDrag };
+  const callbacks = useRef({ onSelect, onUnavailable, onPlace, onDrag, onRejected });
+  callbacks.current = { onSelect, onUnavailable, onPlace, onDrag, onRejected };
   const frame = live?.system.projectRevision === project.revision && live.system.projectId === project.projectId ? live.frame : null;
   const flags = useRef({ selected, transparent, heat, section, still, frame, placement });
   flags.current = { selected, transparent, heat, section, still, frame, placement };
@@ -40,7 +44,8 @@ export function Scene({ project, level, selected, live, placement, onSelect, onU
     const key = project.projectId + ':' + level;
     try {
       adapter.current = createSceneRenderer(canvas, sceneInput(project, level), project, () => flags.current,
-        (id) => callbacks.current.onSelect(id), (point, part) => callbacks.current.onPlace(point, part), (id) => callbacks.current.onDrag(id));
+        { onPick: (id) => callbacks.current.onSelect(id), onPlace: (point, part) => callbacks.current.onPlace(point, part),
+          onDrag: (id) => callbacks.current.onDrag(id), onRejected: (reason) => callbacks.current.onRejected(reason) });
       if (lastCamera.current?.key === key) adapter.current.restoreCamera(lastCamera.current.pose);
     } catch {
       callbacks.current.onUnavailable();
@@ -63,6 +68,7 @@ export function Scene({ project, level, selected, live, placement, onSelect, onU
   const warm = heat ? sceneHeat(project, frame).filter((h) => project.rooms.some((r) => r.id === h.roomId && r.level === level)) : [];
   return <section className="scene-area" aria-label="Объёмная схема">
     <div className="scene-options">
+      {historyTools}
       <button onClick={() => adapter.current?.cameraMode('orbit')}>Общий вид</button>
       <button onClick={() => adapter.current?.cameraMode('top')}>Сверху</button>
       <button className="scene-inspection-option" disabled={!component} onClick={() => component && adapter.current?.focus(component.id)}>Фокус на узле</button>
@@ -73,12 +79,20 @@ export function Scene({ project, level, selected, live, placement, onSelect, onU
       <label><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> Тепловая карта</label>
       <label><input type="checkbox" checked={still} onChange={(e) => setStill(e.target.checked)} /> Без движения</label>
     </div>
-    <p className="scene-help" id="scene-camera-help">{placing ?
-      'Сетка привязывает деталь к шагу 25 см. Красная подсветка отмечает занятое место.' :
-      'Мышь: перетаскивание поворачивает вид, колесо меняет масштаб. Камера перемещается клавишами: стрелки и WASD. Чтобы переставить деталь, выделите её и перетащите.'}</p>
-    <canvas ref={node} data-scene className={placement ? "scene-building" : undefined} role="img" tabIndex={0} aria-describedby="scene-camera-help"
-      aria-keyshortcuts="ArrowUp ArrowLeft ArrowDown ArrowRight W A S D" aria-label="Интерактивная 3D схема. Объекты доступны в списке слева." />
-    <p className="scene-occupied" role="status">Место занято. Сместите деталь.</p>
+    <p className="scene-help" id="scene-camera-help">
+      <strong>Потяните деталь, чтобы переставить.</strong> Потяните пустое место, чтобы повернуть вид. Колесо — масштаб, стрелки и WASD — движение камеры.
+    </p>
+    <div className="scene-viewport">
+      <canvas ref={node} data-scene className={placement ? 'scene-building' : undefined} role="img" tabIndex={0}
+        aria-describedby="scene-camera-help" aria-keyshortcuts="Delete Control+Z Control+Y Control+Shift+Z ArrowUp ArrowLeft ArrowDown ArrowRight W A S D"
+        aria-label="Интерактивная 3D схема. Объекты доступны в списке слева." />
+      {placing ? placementTools : component && editTools && <div className="scene-context" role="group" aria-label="Действия с выбранной деталью">
+        <strong>{equipmentRegistry.get(component.typeId)?.titleRu ?? component.typeId}</strong>
+        {editTools}
+      </div>}
+      <p className="scene-occupied" role="status">Место занято. Сместите деталь.</p>
+      {message && <p className="scene-toast" role="status">{message}</p>}
+    </div>
     <div className="scene-legend">
       <p>{component ? 'Выбрано в 3D: ' + (equipmentRegistry.get(component.typeId)?.titleRu ?? component.typeId) : 'Выберите узел на схеме или в списке.'}</p>
       <p>Частицы показывают направление и скорость потока. Скорость анимации ×{numberRu(visualTimeScale, 2)}. {frame?.stale ?
