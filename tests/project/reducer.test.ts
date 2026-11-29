@@ -74,3 +74,20 @@ test('a batch cannot create a duplicate identity even if a later edit removes it
   expect(bad).toMatchObject({ ok: false, diagnostics: [{ code: 'duplicate_id' }] });
   expect(before.components).toHaveLength(2);
 });
+
+test('moving the manifold keeps floor routes anchored to the room and preserves all links', () => {
+  const before = project();
+  const result = applyProjectCommand(before, { kind: 'move_component', commandId: 'move', componentId: 'manifold',
+    position: { x: 2, y: 0, z: 2 }, quarterTurns: 0 }, trainingRegistry);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  expect(result.value.components.find(({ id }) => id === 'manifold')?.position).toEqual({ x: 2, y: 0, z: 2 });
+  expect(result.value.loopRoutes).toEqual(before.loopRoutes);
+  expect(result.value.hydronicLinks).toEqual(before.hydronicLinks);
+
+  const tracedSupply = { ...before, hydronicLinks: before.hydronicLinks.map((link) => link.id === 'supply'
+    ? { ...link, points: [{ x: 0, y: 0, z: 0 }, { x: .2, y: 0, z: .4 }] } : link) };
+  expect(applyProjectCommand(tracedSupply, { kind: 'move_component', commandId: 'move', componentId: 'manifold',
+    position: { x: 2, y: 0, z: 2 }, quarterTurns: 0 }, trainingRegistry)).toMatchObject({
+    ok: false, diagnostics: [{ code: 'authored_component_route' }],
+  });
+});

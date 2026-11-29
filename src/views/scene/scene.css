@@ -22,7 +22,30 @@
 .scene-cutaway { box-shadow: var(--lift); }
 .cutaway-path { border-radius: .55rem; }
 
+.scene-options .edit-history { padding-inline-end: .45rem; border-inline-end: 1px solid var(--edge); }
+.scene-viewport { position: relative; }
+.scene-area canvas[data-hovered-part] { cursor: move; }
+.scene-area canvas[data-grabbed-part] { cursor: grabbing; }
 .scene-area .scene-building, .scene-area .scene-building:active { cursor: crosshair; }
-.scene-area .scene-building[data-placement=occupied] { cursor: not-allowed; }
-.scene-area .scene-occupied { display: none; padding: .25rem .5rem; background: var(--warn-bg); color: var(--warn-ink); }
-.scene-area canvas[data-placement=occupied] + .scene-occupied { display: block; }
+.scene-area canvas[data-placement=occupied] { cursor: not-allowed; }
+.scene-context, .scene-area .placement-strip {
+  position: absolute; inset: .55rem .55rem auto;
+  padding: .4rem .55rem; margin: 0; border: 1px solid #a8c7c3; border-radius: .7rem;
+  background: #f1f8f6; box-shadow: 0 .25rem .8rem #123f3b19;
+}
+.scene-context { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; width: fit-content; }
+.scene-area canvas[data-grabbed-part] ~ .scene-context { opacity: .7; pointer-events: none; }
+.scene-context strong { font-size: .84rem; }
+.scene-context small { flex-basis: 100%; color: var(--warn-ink); }
+.scene-context button { min-height: 1.9rem; padding: .22rem .48rem; font-size: .79rem; }
+.scene-context kbd { color: var(--muted); font-size: .82em; }
+.scene-area .scene-occupied, .scene-area .scene-toast {
+  position: absolute; bottom: .55rem; left: .55rem; margin: 0; max-width: calc(100% - 1.1rem);
+  border-radius: .55rem; padding: .32rem .6rem; background: #e8f3ef; font-size: .85rem;
+}
+.scene-area .scene-occupied { display: none; color: var(--warn-ink); background: var(--warn-bg); z-index: 1; }
+.scene-area canvas[data-placement=occupied] ~ .scene-occupied { display: block; }
+@media (max-width: 560px) {
+  .scene-context, .scene-area .placement-strip { position: static; margin-block-start: .4rem; }
+  .scene-area .scene-occupied, .scene-area .scene-toast { position: static; margin-block-start: .35rem; }
+}

@@ -7,11 +7,16 @@ import { createEquipment } from './createEquipment';
 
 export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCanvasElement, floorY: number, equipment: ReadonlyMap<string, T.Group>) {
   const floor = new T.Plane(new T.Vector3(0, 1, 0), -floorY);
-  const ray = new T.Raycaster(), ground = new T.Vector3(), bounds = new T.Box3();
-  const installed = [...equipment].map(([id, object]) => ({ id, box: new T.Box3().setFromObject(object) }));
+  const ray = new T.Raycaster(), ground = new T.Vector3(), hitPoint = new T.Vector3(), bounds = new T.Box3();
+  const installed = [...equipment].map(([id, object]) => {
+    const box = new T.Box3().setFromObject(object);
+    return { id, box, hitBox: box.clone().expandByScalar(.055) };
+  });
+  const objects = [...equipment.values()];
   const materials: T.MeshStandardMaterial[] = [];
   let ghost: T.Group | null = null;
-  let typeId: string | undefined;
+  let modelKey: string | undefined;
+  let hidden: T.Group | undefined;
   const mesh = new T.Mesh(new T.PlaneGeometry(.235, .235),
     new T.MeshBasicMaterial({ color: 0x0a765f, transparent: true, opacity: .55, depthWrite: false }));
   mesh.rotation.x = -Math.PI / 2;
@@ -32,14 +37,29 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
     return ray;
   }
 
+  function hideOriginal(id?: string) {
+    const next = id ? equipment.get(id) : undefined;
+    if (next === hidden) return;
+    if (hidden) hidden.visible = true;
+    hidden = next;
+    if (hidden) hidden.visible = false;
+  }
+
+  function floorPoint(x: number, y: number, movingId?: string): Point2 | null {
+    floor.constant = -(movingId ? equipment.get(movingId)?.position.y ?? floorY : floorY);
+    const point = pointerRay(x, y)?.ray.intersectPlane(floor, ground);
+    return point ? { x: point.x, z: point.z } : null;
+  }
+
   function clear() {
+    hideOriginal();
     if (ghost) {
       scene.remove(ghost);
       ghost.traverse((mesh) => { if (mesh instanceof T.Mesh) mesh.geometry.dispose(); });
       materials.forEach((material) => material.dispose());
       materials.length = 0;
       ghost = null;
-      typeId = undefined;
+      modelKey = undefined;
     }
     mesh.visible = false;
     layoutGrid.visible = false;
@@ -48,12 +68,13 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
     delete canvas.dataset.placementZ;
   }
 
-  function preview(placement: Placement | null, pointer: Point2 | null) {
+  function preview(placement: Placement | null, pointer: Point2 | null, grip?: Point2) {
     if (!placement) { if (ghost) clear(); return null; }
-    if (!ghost || typeId !== placement.typeId) {
+    const key = placement.typeId + ':' + (placement.movingId ?? '');
+    if (!ghost || modelKey !== key) {
       clear();
-      typeId = placement.typeId;
-      ghost = createEquipment(equipmentModel(typeId, 'placement-preview', { x: 0, y: floorY, z: 0 }));
+      modelKey = key;
+      ghost = createEquipment(equipmentModel(placement.typeId, 'placement-preview', { x: 0, y: floorY, z: 0 }));
       ghost.traverse((mesh) => {
         if (!(mesh instanceof T.Mesh) || !(mesh.material instanceof T.MeshStandardMaterial)) return;
         mesh.material.transparent = true;
@@ -64,21 +85,27 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
       scene.add(ghost);
     }
     layoutGrid.visible = true;
-    const intersection = pointer && pointerRay(pointer.x, pointer.z)?.ray.intersectPlane(floor, ground);
+    const intersection = pointer && floorPoint(pointer.x, pointer.z, placement.movingId);
     if (!intersection || Math.abs(intersection.x) > 10000 || Math.abs(intersection.z) > 10000) {
+      hideOriginal();
       ghost.visible = false;
       mesh.visible = false;
       canvas.dataset.placement = 'waiting';
+      delete canvas.dataset.placementX;
+      delete canvas.dataset.placementZ;
       return null;
     }
-    const point = { x: snapToGrid(intersection.x), z: snapToGrid(intersection.z) };
+    const point = { x: snapToGrid(intersection.x + (grip?.x ?? 0)), z: snapToGrid(intersection.z + (grip?.z ?? 0)) };
+    const elevation = placement.movingId ? equipment.get(placement.movingId)?.position.y ?? floorY : floorY;
+    hideOriginal(placement.movingId);
     ghost.visible = true;
     ghost.rotation.y = placement.quarterTurns * Math.PI / 2;
-    ghost.position.set(point.x, floorY, point.z);
+    ghost.position.set(point.x, elevation, point.z);
     bounds.setFromObject(ghost);
     const possible = !installed.some(({ id, box }) => id !== placement.movingId &&
       bounds.min.x < box.max.x + .04 && bounds.max.x > box.min.x - .04 &&
-      bounds.min.z < box.max.z + .04 && bounds.max.z > box.min.z - .04);
+      bounds.min.z < box.max.z + .04 && bounds.max.z > box.min.z - .04 &&
+      bounds.min.y < box.max.y + .04 && bounds.max.y > box.min.y - .04);
     mesh.visible = true;
     mesh.position.set(point.x, floorY + .013, point.z);
     mesh.material.color.setHex(possible ? 0x0a765f : 0xbe381f);
@@ -90,8 +117,18 @@ export function scenePlacement(scene: T.Scene, camera: T.Camera, canvas: HTMLCan
   }
 
   function pick(x: number, y: number) {
-    return pointerRay(x, y)?.intersectObjects([...equipment.values()], true)[0]?.object.userData.componentId as string | undefined;
+    if (!pointerRay(x, y)) return;
+    const exact = ray.intersectObjects(objects, true)[0]?.object.userData.componentId as string | undefined;
+    if (exact) return exact;
+    let nearest: string | undefined, distance = Infinity;
+    for (const { id, hitBox } of installed) {
+      if (ray.ray.intersectBox(hitBox, hitPoint)) {
+        const candidate = hitPoint.distanceToSquared(ray.ray.origin);
+        if (candidate < distance) { distance = candidate; nearest = id; }
+      }
+    }
+    return nearest;
   }
 
-  return { preview, pick, dispose: clear };
+  return { preview, pick, floorPoint, dispose: clear };
 }

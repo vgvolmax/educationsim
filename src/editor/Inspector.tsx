@@ -29,7 +29,7 @@ export function StartConditions({ room, project, ctl }: { room: Room; project: P
   </details>;
 }
 type Pending = { command: ReplaceComponentCommand; changes: { name: string; detach: boolean }[]; routes: string[] };
-export function Inspector({ component, project, ctl }: { component: ComponentInstance; project: ProjectDocument; ctl: ProjectController }) {
+export function Inspector({ component, project, ctl, onRemove }: { component: ComponentInstance; project: ProjectDocument; ctl: ProjectController; onRemove(): void }) {
   const definition = equipmentRegistry.get(component.typeId);
   const snapshot = project.appliedCatalogSnapshots.find(({ id }) => id === component.catalogSnapshotId);
   const editable = !snapshot || snapshot.basis === 'training';
@@ -90,7 +90,7 @@ export function Inspector({ component, project, ctl }: { component: ComponentIns
         <button onClick={() => { if (ctl.apply(preview.command)) setPreview(null); }}>Подтвердить замену</button>
         <button onClick={() => setPreview(null)}>Оставить текущий узел</button>
       </div>}
-      <button onClick={() => ctl.apply({ kind: 'remove_component', commandId: editorId('remove'), componentId: component.id })}>Удалить узел</button>
+      <button onClick={onRemove}>Удалить узел</button>
       {canSplice && <button onClick={() => {
         const splice = pipeReplacement(project, trainingRegistry, component.id, editorId('pipe'));
         if (!splice.ok) { ctl.setError(splice.diagnostics[0].message); return; }

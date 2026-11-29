@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { scenePlacement } from './scenePlacement';
+import { scenePartDrag } from '../../editor/placement';
 import type { Placement } from '../../editor/placement';
 import { createEquipment } from './createEquipment';
 import { bindCameraKeys, cameraTravel } from './camera-motion';
@@ -15,7 +16,14 @@ type Input = ReturnType<typeof sceneInput>;
 type Options = { selected: string | null; transparent: boolean; heat: boolean; section: boolean; still: boolean; frame: SessionView | null; placement: Placement | null };
 type PipeMesh = { id: string; path: T.CurvePath<T.Vector3>; length: number; diameter: number; dots: number; offset: number; material: T.MeshStandardMaterial };
 const brass = new T.Color(0x9b754f), cold = new T.Color(0x458da8), hot = new T.Color(0xc8703f);
-export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, project: ProjectDocument, get: () => Options, onPick: (id: string) => void, onPlace: (point: Point2, part?: Placement) => void, onDrag: (id: string) => Placement | null) {
+export type SceneActions = {
+  onPick(id: string | null): void;
+  onPlace(point: Point2, part?: Placement): void;
+  onDrag(id: string): Placement | null;
+  onRejected(reason: 'occupied' | 'outside'): void;
+};
+
+export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, project: ProjectDocument, get: () => Options, actions: SceneActions) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'low-power' });
   const quality = createSceneQuality();
   const pixelRatio = () => Math.min(window.devicePixelRatio || 1, 1.5) * quality.level.pixelScale;
@@ -27,6 +35,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   const rig = new T.Group(); scene.add(rig);
   const camera = new T.PerspectiveCamera(43, 1, .04, 900);
   const controls = new OrbitControls(camera, canvas);
+  controls.mouseButtons.MIDDLE = T.MOUSE.ROTATE;
   const keys = bindCameraKeys(canvas);
   // Keyboard-pan diagnostics measure applied motion, independent of adaptive WebGL raster resolution.
   let keyboardPans = 0;
@@ -69,7 +78,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   }
   const placementLayer = scenePlacement(scene, camera, canvas, data.floorY, equipment);
   let groundPointer: Point2 | null = null;
-  let drag: { part: Placement; pointerId: number; moved: boolean } | null = null;
+  let gesture: { pointerId: number; start: Point2; part?: Placement; grip?: Point2; moved: boolean } | null = null;
   const flowing: PipeMesh[] = [];
   let remaining = particleBudget;
   for (const pipe of data.pipes) {
@@ -107,8 +116,12 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     controls.update();
   }
   cameraMode('orbit');
-  const halo = new T.Mesh(new T.TorusGeometry(.23, .017, 8, 36), new T.MeshBasicMaterial({ color: 0xb65330 }));
-  halo.rotation.x = Math.PI / 2; scene.add(halo);
+  const selectionBounds = new T.Box3();
+  const outline = new T.Box3Helper(selectionBounds, new T.Color(0x007162));
+  if (!Array.isArray(outline.material)) outline.material.depthTest = false;
+  outline.renderOrder = 4;
+  scene.add(outline);
+  let lastSelection: T.Group | undefined;
   const tmp = new T.Object3D(), tint = new T.Color();
   let previous = performance.now(), frameId = 0, dead = false, lastLive: SessionView | null = null;
   let rooms = new Map<string, number | null>();
@@ -122,7 +135,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
   function animate(time: number) {
     if (dead) return;
     const { selected, transparent, heat, section: showSection, still, frame, placement } = get();
-    controls.enableRotate = !placement && !drag;
+    controls.enableRotate = !placement && !gesture?.part;
     const live = hasLiveFrame(frame) ? frame : null;
     const frameMs = time - previous;
     const elapsed = !still && live?.mode === 'running' ? Math.max(0, Math.min(.1, frameMs / 1000)) : 0;
@@ -141,8 +154,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
       material.color.copy(heat && c != null ? tint.copy(cold).lerp(hot, Math.max(0, Math.min(1, (c - 15) / 25))) : floorBase);
     }
     const selectedObject = selected ? equipment.get(selected) : undefined;
-    halo.visible = !!selectedObject;
-    if (selectedObject) halo.position.copy(selectedObject.position).add(new T.Vector3(0, .058, 0));
+    if (selectedObject !== lastSelection && selectedObject) selectionBounds.setFromObject(selectedObject).expandByScalar(.035);
+    lastSelection = selectedObject;
+    outline.visible = Boolean(selectedObject?.visible && !placement && !gesture?.moved);
     let drawn = 0;
     for (const pipe of flowing) {
       const t = live?.snapshot.fluid.cells[pipe.id]?.temperatureC;
@@ -158,66 +172,117 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     }
     particles.count = drawn; particles.instanceMatrix.needsUpdate = true;
     const movement = keys.movement();
-    if (movement.forward || movement.right) {
+    if (!gesture?.part && (movement.forward || movement.right)) {
       const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z };
       const step = cameraTravel(movement, heading, camera.position.distanceTo(controls.target), frameMs / 1000);
       camera.position.x += step.x; camera.position.z += step.z;
       controls.target.x += step.x; controls.target.z += step.z;
       if (step.x || step.z) canvas.dataset.keyboardPans = String(++keyboardPans);
     }
-    controls.update(); placementLayer.preview(placement ?? (drag?.moved ? drag.part : null), groundPointer); renderer.render(scene, camera);
+    controls.update();
+    placementLayer.preview(placement ?? (gesture?.moved ? gesture.part ?? null : null), groundPointer, gesture?.grip);
+    renderer.render(scene, camera);
     frameId = requestAnimationFrame(animate);
   }
   frameId = requestAnimationFrame(animate);
-  let pointer: { x: number; y: number } | null = null;
+  function inside(x: number, y: number) {
+    const rect = canvas.getBoundingClientRect();
+    return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+  }
+  function pointAt(e: MouseEvent) {
+    return inside(e.clientX, e.clientY) ? { x: e.clientX, z: e.clientY } : null;
+  }
   function down(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || gesture) return;
     canvas.focus({ preventScroll: true });
-    pointer = { x: e.clientX, y: e.clientY };
-    const { placement, selected } = get();
-    if (!placement && selected && placementLayer.pick(e.clientX, e.clientY) === selected) {
-      const part = onDrag(selected);
-      if (!part) return;
-      drag = { part, pointerId: e.pointerId, moved: false };
-      canvas.setPointerCapture(e.pointerId);
-      e.stopImmediatePropagation();
+    gesture = { pointerId: e.pointerId, start: { x: e.clientX, z: e.clientY }, moved: false };
+    if (get().placement) return;
+    const hit = placementLayer.pick(e.clientX, e.clientY);
+    if (!hit) return;
+    actions.onPick(hit);
+    const part = actions.onDrag(hit);
+    const ground = part && placementLayer.floorPoint(e.clientX, e.clientY, hit);
+    const item = equipment.get(hit);
+    if (part && ground && item) {
+      gesture.part = part;
+      gesture.grip = { x: item.position.x - ground.x, z: item.position.z - ground.z };
+      canvas.dataset.grabbedPart = hit;
     }
+    canvas.setPointerCapture(e.pointerId);
+    e.stopImmediatePropagation();
   }
   function move(e: PointerEvent) {
-    groundPointer = { x: e.clientX, z: e.clientY };
-    if (drag && pointer && Math.hypot(pointer.x - e.clientX, pointer.y - e.clientY) > 6) drag.moved = true;
+    if (!e.isPrimary) return;
+    groundPointer = pointAt(e);
+    if (gesture && gesture.pointerId === e.pointerId && Math.hypot(gesture.start.x - e.clientX, gesture.start.z - e.clientY) > 6) {
+      gesture.moved = true;
+    }
+    if (!gesture && !get().placement) {
+      const hit = placementLayer.pick(e.clientX, e.clientY);
+      if (hit) canvas.dataset.hoveredPart = hit;
+      else delete canvas.dataset.hoveredPart;
+    }
+  }
+  function cancelPointer() {
+    const pointerId = gesture?.pointerId;
+    gesture = null;
+    groundPointer = null;
+    delete canvas.dataset.grabbedPart;
+    delete canvas.dataset.hoveredPart;
+    if (pointerId !== undefined && canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+  }
+  function dropPart(part: Placement, pointer: Point2 | null, grip?: Point2) {
+    const point = placementLayer.preview(part, pointer, grip);
+    if (point) actions.onPlace(point, part);
+    else actions.onRejected(canvas.dataset.placement === 'occupied' ? 'occupied' : 'outside');
   }
   function pick(e: PointerEvent) {
-    const start = pointer;
-    pointer = null;
-    if (!start) return;
-    if (drag) {
-      const current = drag;
-      drag = null;
-      if (canvas.hasPointerCapture(current.pointerId)) canvas.releasePointerCapture(current.pointerId);
-      if (current.moved) {
-        move(e);
-        const point = placementLayer.preview(current.part, groundPointer);
-        if (point) onPlace(point, current.part);
+    const current = gesture;
+    if (e.button !== 0 || !current || current.pointerId !== e.pointerId) return;
+    const pointer = pointAt(e);
+    const moved = current.moved || Math.hypot(current.start.x - e.clientX, current.start.z - e.clientY) > 6;
+    cancelPointer();
+    if (current.part && moved) dropPart(current.part, pointer, current.grip);
+    else if (!moved && pointer) {
+      const placement = get().placement;
+      if (placement) {
+        groundPointer = pointer;
+        dropPart(placement, pointer);
+      } else {
+        actions.onPick(placementLayer.pick(e.clientX, e.clientY) ?? null);
       }
-      return;
     }
-    if (Math.hypot(start.x - e.clientX, start.y - e.clientY) > 6) return;
-    const placement = get().placement;
-    if (placement) {
-      move(e);
-      const point = placementLayer.preview(placement, groundPointer);
-      if (point) onPlace(point);
-      return;
-    }
-    const hit = placementLayer.pick(e.clientX, e.clientY);
-    if (typeof hit === 'string') onPick(hit);
   }
-  const cancelPointer = () => { pointer = null; groundPointer = null; drag = null; };
-  const leave = () => { if (!drag) cancelPointer(); };
+  function leave() {
+    groundPointer = null;
+    delete canvas.dataset.hoveredPart;
+  }
+  function loseCapture(event: PointerEvent) {
+    if (gesture?.pointerId === event.pointerId) cancelPointer();
+  }
+  function cancelKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' || event.key === 'Delete' ||
+        ((event.ctrlKey || event.metaKey) && (event.code === 'KeyZ' || event.code === 'KeyY'))) cancelPointer();
+  }
+  function dragOver(event: DragEvent) {
+    if (!get().placement || !event.dataTransfer?.types.includes(scenePartDrag)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    groundPointer = pointAt(event);
+  }
+  function externalDrop(event: DragEvent) {
+    const part = get().placement;
+    if (!part || event.dataTransfer?.getData(scenePartDrag) !== part.typeId) return;
+    event.preventDefault();
+    canvas.focus({ preventScroll: true });
+    dropPart(part, pointAt(event));
+  }
   canvas.addEventListener('pointerdown', down, true); canvas.addEventListener('pointerup', pick);
   canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerleave', leave);
-  canvas.addEventListener('pointercancel', cancelPointer);
+  canvas.addEventListener('pointercancel', cancelPointer); canvas.addEventListener('lostpointercapture', loseCapture);
+  canvas.addEventListener('keydown', cancelKey); canvas.addEventListener('blur', cancelPointer);
+  canvas.addEventListener('dragover', dragOver); canvas.addEventListener('dragleave', leave);
+  canvas.addEventListener('drop', externalDrop);
   return {
     cameraMode,
     cameraPose() { return { position: camera.position.clone(), target: controls.target.clone() }; },
@@ -238,11 +303,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, data: Input, proj
     dispose() {
       dead = true; cancelAnimationFrame(frameId); ro.disconnect(); keys.dispose(); controls.dispose();
       canvas.removeEventListener('pointerdown', down, true); canvas.removeEventListener('pointerup', pick);
-      canvas.removeEventListener('pointercancel', cancelPointer);
+      canvas.removeEventListener('pointercancel', cancelPointer); canvas.removeEventListener('lostpointercapture', loseCapture);
       canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerleave', leave);
+      canvas.removeEventListener('keydown', cancelKey); canvas.removeEventListener('blur', cancelPointer);
+      canvas.removeEventListener('dragover', dragOver); canvas.removeEventListener('dragleave', leave);
+      canvas.removeEventListener('drop', externalDrop);
+      cancelPointer();
       placementLayer.dispose();
       scene.traverse((obj) => {
-        if (obj instanceof T.Mesh || obj instanceof T.LineSegments) {
+        if (obj instanceof T.Mesh || obj instanceof T.Line) {
           obj.geometry.dispose();
           const list = Array.isArray(obj.material) ? obj.material : [obj.material];
           list.forEach((material) => material.dispose());

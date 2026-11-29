@@ -207,7 +207,7 @@
   .work-body.wide-scene { grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr); }
 }
 
-.part-palette, .part-palette-picker, .scene-context, .placement-actions {
+.part-palette, .part-palette-picker, .placement-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem;
 }
 .part-palette { padding: .5rem clamp(.8rem, 3vw, 2rem); background: #dceae8; border-bottom: 1px solid var(--edge); }
@@ -222,10 +222,8 @@
 .placement-strip { margin: .45rem min(2vw, 1.2rem); display: flex; flex-wrap: wrap; justify-content: space-between;
   align-items: center; gap: .5rem .75rem; padding: .6rem .8rem; border: 1px solid #8ebdb5; border-radius: .65rem; background: var(--aqua); }
 .placement-strip p, .editor .placement-status { font-size: .86rem; }
-.editor .placement-status, .scene-context { margin: .45rem min(2vw, 1.2rem); }
+.editor .placement-status { margin: .45rem min(2vw, 1.2rem); }
 .drawing .plan-placement, .drawing .plan-placement * { cursor: crosshair; }
-.editor.is-placing .simulation-controls { display: none; }
-.editor.is-placing .scene-options label, .editor.is-placing .scene-inspection-option { display: none; }
 
 .floor-tool { margin: .65rem .7rem; background: #f7fbfa; }
 .floor-tool > summary > small { color: var(--muted); margin-inline-start: .45rem; font-weight: 550; }
@@ -246,3 +244,8 @@
 .drawing .floor-draft polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .drawing .floor-cursor { fill: #fff; stroke: #0b6c60; stroke-dasharray: .075 .032; }
 .drawing .floor-cursor.invalid { stroke: #af3d2a; }
+
+.edit-history { gap: .32rem; }
+.edit-history span { color: var(--brand-strong); font-size: 1.1em; line-height: 1; }
+.edit-history button:disabled span { color: inherit; }
+.part-palette button[draggable=true] { cursor: grab; }
