@@ -249,3 +249,21 @@
 .edit-history span { color: var(--brand-strong); font-size: 1.1em; line-height: 1; }
 .edit-history button:disabled span { color: inherit; }
 .part-palette button[draggable=true] { cursor: grab; }
+
+.scene-viewport .connection-popup {
+  position: absolute; z-index: 2; inset-inline-end: .65rem; inset-block-end: .65rem;
+  width: min(22rem, calc(100% - 1.3rem)); max-height: calc(100% - 4rem);
+  box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+  margin: 0; background: var(--paper); box-shadow: 0 .4rem 1.5rem #143a3e45;
+}
+.connection-popup header { flex-wrap: nowrap; align-items: center; position: sticky; inset-block-start: -.7rem; z-index: 1;
+  margin-block-start: -.55rem; padding-block: .55rem .2rem; background: var(--paper); }
+.connection-popup .connection-close { flex: 0 0 auto; min-width: 2rem; text-align: center; font-size: 1.12rem; line-height: 1; }
+.connection-popup .connection-options { display: grid; grid-template-columns: minmax(0, 1fr); }
+.connection-popup .connection-destinations .connection-options { max-height: none; overflow: visible; padding: 0; }
+.connection-popup .connection-filter { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; justify-content: space-between; font-size: .82rem; }
+.connection-popup .connection-target-hint { color: var(--muted); font-size: .82rem; }
+@media (max-width: 560px) {
+  .scene-viewport .connection-popup { inset-block-end: auto; inset-block-start: calc(var(--scene-height) * .56);
+    max-height: calc(var(--scene-height) * .44 - .65rem); }
+}

@@ -16,11 +16,11 @@ import type { CompiledSystem } from '../../simulation/types';
 import './scene.css';
 
 export type SceneLive = { frame: SessionView; system: CompiledSystem; valves: Readonly<Record<string, number>>; setValve(id: string, opening: number): void };
-type Props = Omit<SceneActions, 'onPick'> & { project: ProjectDocument; level: number; selected: string | null; live: SceneLive | null;
-  placement: Placement | null; historyTools: ReactNode; editTools: ReactNode; placementTools: ReactNode; message: string;
+type Props = Omit<SceneActions, 'onPick'> & { project: ProjectDocument; level: number; selected: string | null; highlighted: string | null; live: SceneLive | null;
+  placement: Placement | null; historyTools: ReactNode; editTools: ReactNode; placementTools: ReactNode; connectionTools: ReactNode; message: string;
   onSelect(id: string | null): void; onUnavailable(): void };
 
-export function Scene({ project, level, selected, live, placement, historyTools, editTools, placementTools, message,
+export function Scene({ project, level, selected, highlighted, live, placement, historyTools, editTools, placementTools, connectionTools, message,
   onSelect, onUnavailable, onPlace, onDrag, onRejected }: Props) {
   const node = useRef<HTMLCanvasElement>(null);
   const adapter = useRef<ReturnType<typeof createSceneRenderer> | null>(null);
@@ -34,8 +34,8 @@ export function Scene({ project, level, selected, live, placement, historyTools,
   const callbacks = useRef({ onSelect, onUnavailable, onPlace, onDrag, onRejected });
   callbacks.current = { onSelect, onUnavailable, onPlace, onDrag, onRejected };
   const frame = live?.system.projectRevision === project.revision && live.system.projectId === project.projectId ? live.frame : null;
-  const flags = useRef({ selected, transparent, heat, section, still, frame, placement });
-  flags.current = { selected, transparent, heat, section, still, frame, placement };
+  const flags = useRef({ selected: highlighted ?? selected, transparent, heat, section, still, frame, placement });
+  flags.current = { selected: highlighted ?? selected, transparent, heat, section, still, frame, placement };
   useEffect(() => {
     const canvas = node.current;
     if (!canvas) return;
@@ -80,16 +80,18 @@ export function Scene({ project, level, selected, live, placement, historyTools,
       <label><input type="checkbox" checked={still} onChange={(e) => setStill(e.target.checked)} /> Без движения</label>
     </div>
     <p className="scene-help" id="scene-camera-help">
-      <strong>Потяните деталь, чтобы переставить.</strong> Потяните пустое место, чтобы повернуть вид. Колесо — масштаб, стрелки и WASD — движение камеры.
+      {connectionTools ? <strong>Щёлкните по детали, чтобы посмотреть её порты.</strong> : <strong>Потяните деталь, чтобы переставить.</strong>}
+      {' '}Потяните пустое место, чтобы повернуть вид. Колесо — масштаб, стрелки и WASD — движение камеры.
     </p>
     <div className="scene-viewport">
-      <canvas ref={node} data-scene className={placement ? 'scene-building' : undefined} role="img" tabIndex={0}
+      <canvas ref={node} data-scene className={placement ? 'scene-building' : connectionTools ? 'scene-connecting' : undefined} role="img" tabIndex={0}
         aria-describedby="scene-camera-help" aria-keyshortcuts="Delete Control+Z Control+Y Control+Shift+Z ArrowUp ArrowLeft ArrowDown ArrowRight W A S D"
         aria-label="Интерактивная 3D схема. Объекты доступны в списке слева." />
       {placing ? placementTools : component && editTools && <div className="scene-context" role="group" aria-label="Действия с выбранной деталью">
         <strong>{equipmentRegistry.get(component.typeId)?.titleRu ?? component.typeId}</strong>
         {editTools}
       </div>}
+      {connectionTools}
       <p className="scene-occupied" role="status">Место занято. Сместите деталь.</p>
       {message && <p className="scene-toast" role="status">{message}</p>}
     </div>

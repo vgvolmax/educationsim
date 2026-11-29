@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Ref } from 'react';
 import { equipmentRegistry, trainingRegistry } from '../project/registry';
 import { portLabel } from './portLabel';
@@ -14,10 +14,12 @@ export function mayCrossLevels(from: ComponentInstance, to: ComponentInstance, d
     [from, to].some((c) => equipmentRegistry.get(c.typeId)?.variant === 'riser');
 }
 
-export function ConnectionGuide({ project, component, pending, message, onPick, onCancel, onMount, titleRef }: {
+export function ConnectionGuide({ project, component, pending, message, onPick, onCancel, onMount, titleRef, popup }: {
   project: ProjectDocument; component?: ComponentInstance; pending: PortEndpoint | null; message: string;
   titleRef: Ref<HTMLHeadingElement>; onPick(endpoint: PortEndpoint): void; onCancel(): void; onMount(): void;
+  popup?: { id: string; targetId: string | null; close(): void; clearTarget(): void };
 }) {
+  const titleId = useId();
   const check = useMemo(() => createConnectionChecker(project, trainingRegistry), [project]);
   const source = project.components.find(({ id }) => id === pending?.componentId);
   const start = source && trainingRegistry.get(source.typeId)?.ports.find(({ id }) => id === pending?.portId);
@@ -55,15 +57,25 @@ export function ConnectionGuide({ project, component, pending, message, onPick, 
     (original ?? step.current)?.focus();
   }, [pending]);
 
+  const target = popup?.targetId ? project.components.find(({ id }) => id === popup.targetId) : undefined;
+  const visibleTargets = target ? targets.filter(({ component }) => component.id === target.id) : targets;
   const available = component ? trainingRegistry.get(component.typeId)?.ports ?? [] : [];
   const sourceIndex = source ? project.components.filter((c) => c.level === source.level).findIndex(({ id }) => id === source.id) + 1 : 0;
-  return <section ref={region} className="connection-guide" aria-labelledby="connection-guide-title" onKeyDown={(event) => {
-    if (event.key !== 'Escape' || !pending) return;
-    requested.current = lastGuidedPort.current ?? 'step';
-    event.stopPropagation();
-    onCancel();
-  }}>
-    <header><h2 ref={titleRef} tabIndex={-1} id="connection-guide-title">Соединение элементов</h2><span>1 · Начало / 2 · Назначение</span></header>
+  return <section ref={region} className={popup ? 'connection-guide connection-popup' : 'connection-guide'}
+    id={popup?.id} role={popup ? 'dialog' : undefined} aria-labelledby={titleId} onKeyDown={(event) => {
+      if (event.key !== 'Escape' || (!pending && !popup)) return;
+      event.stopPropagation();
+      if (popup) popup.close();
+      else {
+        requested.current = lastGuidedPort.current ?? 'step';
+        onCancel();
+      }
+    }}>
+    <header>
+      <h2 ref={titleRef} tabIndex={-1} id={titleId}>Соединение элементов</h2>
+      {popup ? <button type="button" className="connection-close" onClick={popup.close} aria-label="Закрыть подключения">×</button>
+        : <span>1 · Начало / 2 · Назначение</span>}
+    </header>
     <p ref={step} tabIndex={-1} className="connection-step">{source && start ?
       <>2. Выберите назначение для <strong>№{sourceIndex} {equipmentLabel(source)} · {portLabel(start)}</strong>.</> :
       component ? <>1. Выберите разъём у элемента <strong>{equipmentLabel(component)}</strong>.</> :
@@ -84,12 +96,16 @@ export function ConnectionGuide({ project, component, pending, message, onPick, 
       })}
     </div>}
     {pending && <div className="connection-destinations">
-      {targets.length ? <div className="connection-options" aria-label="Совместимые разъёмы">
-        {targets.map(({ component: c, port, number }) => <button key={c.id + ':' + port.id} type="button" onClick={() => {
+      {popup && (target ? <div className="connection-filter">
+        <strong>{equipmentLabel(target)}</strong>
+        <button type="button" onClick={popup.clearTarget}>Все совместимые</button>
+      </div> : <p className="connection-target-hint">Выберите порт ниже или щёлкните по детали на сцене.</p>)}
+      {visibleTargets.length ? <div className="connection-options" aria-label="Совместимые разъёмы">
+        {visibleTargets.map(({ component: c, port, number }) => <button key={c.id + ':' + port.id} type="button" onClick={() => {
           requested.current = 'step';
           onPick({ componentId: c.id, portId: port.id });
         }}>№{number} {equipmentLabel(c)} · {portLabel(port)}{c.level !== source?.level && <small> · этаж {c.level + 1}</small>}</button>)}
-      </div> : <p>{start?.domain === 'control' ? 'Нет свободного входа с таким сигналом.' :
+      </div> : <p>{target ? 'У этой детали нет свободного совместимого порта.' : start?.domain === 'control' ? 'Нет свободного входа с таким сигналом.' :
         'Нет свободного совместимого разъёма. Проверьте диаметр, занятость и этаж либо добавьте подходящий элемент.'}</p>}
       <button type="button" onClick={() => { requested.current = lastGuidedPort.current ?? 'step'; onCancel(); }}>Отменить выбор</button>
     </div>}
