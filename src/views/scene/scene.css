@@ -1,6 +1,6 @@
 .scene-area { margin: .8rem min(2vw, 1.2rem); min-width: 0; }
 .scene-options { display: flex; flex-wrap: wrap; align-items: center; gap: .42rem; margin-bottom: .5rem; }
-.scene-area canvas { display: block; width: 100%; height: clamp(18rem, 55vh, 38rem); box-sizing: border-box; border: 1px solid var(--edge);
+.scene-area canvas { display: block; width: 100%; height: var(--scene-height); box-sizing: border-box; border: 1px solid var(--edge);
   background: #f2eee1; cursor: grab; touch-action: none; }
 .scene-area canvas:active { cursor: grabbing; }
 .scene-legend { font-size: .82rem; color: var(--muted); margin-block: .55rem; }
@@ -23,7 +23,7 @@
 .cutaway-path { border-radius: .55rem; }
 
 .scene-options .edit-history { padding-inline-end: .45rem; border-inline-end: 1px solid var(--edge); }
-.scene-viewport { position: relative; }
+.scene-viewport { --scene-height: clamp(18rem, 55vh, 38rem); position: relative; }
 .scene-area canvas[data-hovered-part] { cursor: move; }
 .scene-area canvas[data-grabbed-part] { cursor: grabbing; }
 .scene-area .scene-building, .scene-area .scene-building:active { cursor: crosshair; }
@@ -49,3 +49,4 @@
   .scene-context, .scene-area .placement-strip { position: static; margin-block-start: .4rem; }
   .scene-area .scene-occupied, .scene-area .scene-toast { position: static; margin-block-start: .35rem; }
 }
+.scene-area .scene-connecting[data-hovered-part] { cursor: pointer; }

@@ -180,3 +180,47 @@ test('dragging directly from the palette installs a part only when dropped on th
   await history.getByRole('button', { name: 'Повторить', exact: true }).click();
   await expect(row).toBeVisible();
 });
+
+test('opens port selection over the 3D scene, filters by a clicked part and closes without leaving a draft', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 920 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Новый проект', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить комнату' }).click();
+  for (const [type, x] of [['training-heat-source', '1'], ['training-manifold-two-way', '3'], ['training-manifold-two-way', '5']]) {
+    await page.getByLabel('Учебное оборудование').selectOption(type!);
+    await page.getByLabel('X, м', { exact: true }).fill(x!);
+    await page.getByLabel('Z, м', { exact: true }).fill('2');
+    await page.getByRole('button', { name: 'Установить', exact: true }).click();
+  }
+  await page.getByRole('button', { name: '3D сцена' }).click();
+  await page.getByRole('button', { name: 'Сверху', exact: true }).click();
+  const source = page.getByRole('button', { name: /^Газовый котёл · mount-/ });
+  await source.click();
+  const scene = page.getByRole('region', { name: 'Объёмная схема' });
+  const open = scene.getByRole('button', { name: 'Подключения', exact: true });
+  await open.click();
+  const popup = scene.getByRole('dialog', { name: 'Соединение элементов' });
+  await expect(popup.getByRole('heading')).toBeFocused();
+  await popup.getByRole('button', { name: /^Подача · вода/ }).click();
+  await expect(popup.getByRole('button', { name: /Коллектор.*Вход подачи/i })).toHaveCount(2);
+  const canvas = scene.locator('canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width * .5, y: box.height * .5 } });
+  await expect(popup.getByRole('button', { name: /Коллектор.*Вход подачи/i })).toHaveCount(1);
+  await popup.getByRole('button', { name: /№2 .*Вход подачи/i }).click();
+  await expect(popup.getByRole('status')).toContainText('Соединение добавлено');
+  await popup.getByRole('button', { name: /^Обратка · вода/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(open).toBeFocused();
+
+  await open.click();
+  await expect(popup.getByRole('button', { name: /Подача · Занят/ })).toBeDisabled();
+  await expect(popup.getByRole('button', { name: 'Отменить выбор' })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await popup.getByRole('button', { name: 'Закрыть подключения' }).click();
+  await page.getByRole('button', { name: '2D схема' }).click();
+  await expect(page.locator('[data-link].water')).toHaveCount(1);
+});

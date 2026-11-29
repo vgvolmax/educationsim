@@ -62,6 +62,9 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [sceneInspector, setSceneInspector] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionTarget, setConnectionTarget] = useState<string | null>(null);
+  const connectionsTrigger = useRef<HTMLButtonElement>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const catalogTrigger = useRef<HTMLButtonElement>(null);
   const catalogClose = useRef<HTMLButtonElement>(null);
@@ -103,6 +106,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   }, []);
 
   useEffect(() => { if (catalogOpen) catalogClose.current?.focus(); }, [catalogOpen]);
+  useEffect(() => { if (connectionsOpen) guideTitle.current?.focus(); }, [connectionsOpen]);
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
       if (event.target === document.body || (event.target instanceof Node && workspace.current?.contains(event.target))) {
@@ -117,11 +121,12 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     catalogTrigger.current?.focus();
   }
   const moving = placement?.movingId !== undefined;
+  const connectionHighlight = connectionsOpen && pending ? connectionTarget : null;
   const fixedPipe = Boolean(component && hasFixedPipe(project, component.id));
 
   function pickPart(part: Placement) {
     closeFloorTool();
-    cancelConnection();
+    closeConnections();
     setCatalogOpen(false);
     setPartsOpen(false);
     setPlacementMessage('');
@@ -152,7 +157,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   function cancelManipulation() {
     setPlacement(null);
     setPlacementMessage('');
-    cancelConnection();
+    closeConnections();
     stopDrawing();
   }
 
@@ -200,7 +205,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     stopDrawing();
   }
   function previewOnPlan() {
-    cancelConnection();
+    closeConnections();
     setPlacement(null);
     setPlacementMessage('');
     setViewMode('2d');
@@ -215,12 +220,34 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
       return { ...current, points: [...current.points, cursor.point], direction: cursor.direction, cursor: undefined };
     });
   }
-  function cancelConnection() { setPending(null); setConnectionMessage(''); }
+  function cancelConnection() {
+    setPending(null);
+    setConnectionTarget(null);
+    setConnectionMessage('');
+  }
+  function closeConnections(restoreFocus = false) {
+    setConnectionsOpen(false);
+    cancelConnection();
+    if (restoreFocus) connectionsTrigger.current?.focus();
+  }
+  function selectPart(id: string | null) {
+    if (!connectionsOpen) setSelected(id);
+    else if (pending) setConnectionTarget(id);
+    else if (id) {
+      setSelected(id);
+      setConnectionMessage('');
+    }
+  }
   keys.current = (event) => {
     if (event.defaultPrevented || event.isComposing || catalogOpen) return;
     const target = event.target;
     const editingText = target instanceof HTMLElement && Boolean(target.isContentEditable || target.closest('input, textarea, select'));
     if (event.key === 'Escape') {
+      if (connectionsOpen) {
+        event.preventDefault();
+        closeConnections(true);
+        return;
+      }
       if (placement || pending || (drawing && !drawing.locked)) {
         event.preventDefault();
         cancelManipulation();
@@ -241,7 +268,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     if (placement && event.code === 'KeyR') {
       event.preventDefault();
       rotatePart();
-    } else if (!placement && !drawing && component && event.key === 'Delete') {
+    } else if (!connectionsOpen && !placement && !drawing && component && event.key === 'Delete') {
       event.preventDefault();
       deleteSelected();
     }
@@ -267,7 +294,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
   function pickPort(next: PortEndpoint) {
     const destination = project.components.find((c) => c.id === next.componentId);
     if (!destination) return;
-    if (!pending) { setPending(next); setConnectionMessage(''); ctl.setError(null); return; }
+    if (!pending) { setConnectionTarget(null); setPending(next); setConnectionMessage(''); ctl.setError(null); return; }
     if (pending.componentId === next.componentId && pending.portId === next.portId) { setPending(null); return; }
     const start = project.components.find((c) => c.id === pending.componentId);
     const from = start && trainingRegistry.get(start.typeId)?.ports.find((p) => p.id === pending.portId);
@@ -284,6 +311,7 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
     if (done) {
       const endPort = trainingRegistry.get(destination.typeId)?.ports.find((p) => p.id === next.portId);
       setPending(null);
+      setConnectionTarget(null);
       setConnectionMessage('Соединение добавлено: ' + equipmentLabel(start) + ' · ' + portLabel(from) + ' → ' +
         equipmentLabel(destination) + ' · ' + (endPort ? portLabel(endPort) : next.portId) + '.');
     }
@@ -310,15 +338,15 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
       <span className="revision">Редакция {project.revision}</span>
     </header>
     <div className="work-toolbar" aria-label="Инструменты схемы">
-      <div className="toolbar-group" role="group" aria-label="План этажа"><label>Этаж <select value={level} onChange={(e) => { setLevel(Number(e.target.value)); setPlacement(null); setSelected(null); stopDrawing(); }}>
+      <div className="toolbar-group" role="group" aria-label="План этажа"><label>Этаж <select value={level} onChange={(e) => { setLevel(Number(e.target.value)); setPlacement(null); setSelected(null); if (connectionsOpen) closeConnections(); stopDrawing(); }}>
         {[0, 1, 2].map((n) => <option key={n} value={n}>{n + 1}</option>)}
       </select></label>
       <button onClick={addRoom} disabled={project.rooms.length >= 12}>Добавить комнату</button></div>
       {viewMode === '2d' && historyTools}
       <div className="toolbar-group view-group" role="group" aria-label="Вид проекта">
       <button ref={catalogTrigger} aria-expanded={catalogOpen} aria-controls={catalogOpen ? 'editor-catalog' : undefined}
-        onClick={() => catalogOpen ? closeCatalog() : setCatalogOpen(true)}>Каталог ВОЛМАКС</button>
-      <button aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2D схема</button>
+        onClick={() => { if (catalogOpen) closeCatalog(); else { if (connectionsOpen) closeConnections(); setCatalogOpen(true); } }}>Каталог ВОЛМАКС</button>
+      <button aria-pressed={viewMode === '2d'} onClick={() => { if (connectionsOpen) closeConnections(); setViewMode('2d'); }}>2D схема</button>
       <button aria-pressed={viewMode === '3d'} onClick={() => { closeFloorTool(); setSceneFailed(false); setViewMode('3d'); }}>3D сцена</button></div>
       {viewMode === '2d' ? <div className="toolbar-group layer-group" role="group" aria-label="Слои 2D"><label><input type="checkbox" checked={water} onChange={(e) => setWater(e.target.checked)} /> Вода</label>
       <label><input type="checkbox" checked={control} onChange={(e) => setControl(e.target.checked)} /> Управление</label></div> :
@@ -371,10 +399,10 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
       <aside className="work-tree" aria-label="Объекты этажа">
         <h2>Комнаты</h2>
         {!rooms.length && <p>Нет комнат</p>}
-        {rooms.map((r) => <button key={r.id} aria-pressed={selected === r.id} onClick={() => setSelected(r.id)}>{r.name}</button>)}
+        {rooms.map((r) => <button key={r.id} aria-pressed={selected === r.id} onClick={() => { if (connectionsOpen) closeConnections(); setSelected(r.id); }}>{r.name}</button>)}
         <h2>Оборудование</h2>
         {!components.length && <p>Нет оборудования</p>}
-        {components.map((c, i) => <button key={c.id} aria-pressed={selected === c.id} onClick={() => setSelected(c.id)} aria-label={(equipmentRegistry.get(c.typeId)?.titleRu ?? c.typeId) + ' · ' + c.id}>
+        {components.map((c, i) => <button key={c.id} aria-pressed={(connectionHighlight ?? selected) === c.id} onClick={() => selectPart(c.id)} aria-label={(equipmentRegistry.get(c.typeId)?.titleRu ?? c.typeId) + ' · ' + c.id}>
           <span className="item-number">{i + 1}</span>{equipmentRegistry.get(c.typeId)?.titleRu ?? c.typeId}
         </button>)}
       </aside>
@@ -382,15 +410,12 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
         <SimulationPanel project={project} preset={preset} artifacts={artifacts} onArtifacts={onArtifacts}
           onLive={viewMode === '3d' ? setLiveScene : undefined} onFocus={(id) => {
             const focus = project.components.find((c) => c.id === id);
-            if (focus) { setLevel(focus.level); setSelected(id); stopDrawing(); }
+            if (focus) { setLevel(focus.level); setSelected(id); if (connectionsOpen) closeConnections(); stopDrawing(); }
           }}>
           {viewMode === '2d' && !drawing && (component || pending || !links.length || showConnections ?
             <ConnectionGuide titleRef={guideTitle} project={project} component={component} pending={pending} message={connectionMessage}
               onPick={pickPort} onCancel={cancelConnection} onMount={() => mountSelect.current?.focus()} /> :
             <div className="connection-compact"><button onClick={() => setShowConnections(true)}>Соединить элементы</button></div>)}
-          {viewMode === '3d' && showConnections && !placement &&
-            <ConnectionGuide titleRef={guideTitle} project={project} component={component} pending={pending} message={connectionMessage}
-              onPick={pickPort} onCancel={cancelConnection} onMount={() => setPartsOpen(true)} />}
           {viewMode === '2d' && placementTools}
           {viewMode === '2d' && placementMessage && <p className="placement-status" role="status">{placementMessage}</p>}
           {sceneFailed && <p className="editor-error" role="alert">3D недоступно. Схема и расчёт сохранены в 2D.</p>}
@@ -398,16 +423,27 @@ export function Editor({ ctl, project, preset, artifacts, onArtifacts, onHome, f
             drawing={drawing} tool={floorTool} onDrawing={setRouteDrawing} onPlan={previewOnPlan}
             onOverlay={(next) => setOverlay({ ...next, revision: project.revision })} />
           {viewMode === '3d' ? <Suspense fallback={<p>Загружаем 3D…</p>}><Scene project={project} level={level} selected={selected}
-            live={liveScene} placement={placement} historyTools={historyTools} placementTools={placementTools} message={placementMessage} onPlace={place} onDrag={moveRequest} onSelect={setSelected}
-            onUnavailable={() => { setSceneFailed(true); setViewMode('2d'); }}
+            highlighted={connectionHighlight}
+            live={liveScene} placement={placement} historyTools={historyTools} placementTools={placementTools} message={placementMessage} onPlace={place} onDrag={connectionsOpen ? () => null : moveRequest} onSelect={selectPart}
+            onUnavailable={() => { if (connectionsOpen) closeConnections(); setSceneFailed(true); setViewMode('2d'); }}
+            connectionTools={connectionsOpen && !placement && <ConnectionGuide titleRef={guideTitle} project={project}
+              component={component} pending={pending} message={connectionMessage} onPick={pickPort} onCancel={cancelConnection}
+              onMount={() => setPartsOpen(true)} popup={{ id: 'scene-connections', targetId: connectionTarget,
+                close: () => closeConnections(true), clearTarget: () => setConnectionTarget(null) }} />}
             editTools={component && !placement ? <>
-              <button type="button" disabled={fixedPipe} onClick={() => {
-                const part = moveRequest(component.id);
-                if (part) pickPart(part);
-              }}>Переместить деталь</button>
-              <button type="button" onClick={deleteSelected} aria-keyshortcuts="Delete">Удалить деталь <kbd aria-hidden="true">Del</kbd></button>
-              <button type="button" aria-expanded={showConnections} onClick={() => setShowConnections((open) => !open)}>Подключения</button>
-              {fixedPipe && <small>Перемещение заблокировано трубой с фиксированным маршрутом.</small>}
+              {!connectionsOpen && <>
+                <button type="button" disabled={fixedPipe} onClick={() => {
+                  const part = moveRequest(component.id);
+                  if (part) pickPart(part);
+                }}>Переместить деталь</button>
+                <button type="button" onClick={deleteSelected} aria-keyshortcuts="Delete">Удалить деталь <kbd aria-hidden="true">Del</kbd></button>
+              </>}
+              <button type="button" ref={connectionsTrigger} aria-haspopup="dialog" aria-expanded={connectionsOpen}
+                aria-controls={connectionsOpen ? 'scene-connections' : undefined} onClick={() => {
+                  if (connectionsOpen) closeConnections(true);
+                  else { cancelConnection(); setConnectionsOpen(true); }
+                }}>Подключения</button>
+              {!connectionsOpen && fixedPipe && <small>Перемещение заблокировано трубой с фиксированным маршрутом.</small>}
             </> : null}
             onRejected={(reason) => setPlacementMessage(reason === 'occupied' ? 'Место занято. Выберите другую клетку.' : 'Перетащите деталь на площадку.')} /></Suspense> :
             <Schematic project={project} level={level} selected={selected} onSelect={setSelected} onPlace={placement ? place : undefined} water={water} control={control}
